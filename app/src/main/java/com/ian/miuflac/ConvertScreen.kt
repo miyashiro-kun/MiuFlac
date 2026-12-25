@@ -151,7 +151,7 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
         }
     }
     // format choices stay pinned at the bottom
-    if (!vm.busy) Box(Modifier.padding(horizontal = 20.dp)) { FormatMenu(vm) }
+    if (!vm.busy) FormatMenu(vm)
     }
 }
 
@@ -321,7 +321,9 @@ private fun FormatMenu(vm: Converter) {
         .sortedBy { it.lossy }
     Column(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp),
+        // full width, so orbs fade out at the screen edges instead of being cut off inside a gap
+        val scroll = rememberScrollState()
+        Row(Modifier.fadingEdges(scroll).horizontalScroll(scroll).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             formats.forEach { f ->
                 val on = s.format == f
@@ -350,7 +352,7 @@ private fun FormatMenu(vm: Converter) {
             OutFormat.FLAC -> "Lossless, tag dan cover ikut tersimpan"
             else -> if (s.format.lossy) "Lossy, ukuran file kecil" else "Lossless tanpa kompresi, ukuran besar"
         }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (s.format != OutFormat.AMR) AnimatedContent(s.format.lossy, label = "quality") { lossy ->
+        if (s.format != OutFormat.AMR) AnimatedContent(s.format.lossy, Modifier.padding(horizontal = 20.dp), label = "quality") { lossy ->
             if (lossy) Quality(Bitrate.entries.map { "${it.kbps}" }, s.bitrate.ordinal, "kbps") {
                 vm.update(s.copy(bitrate = Bitrate.entries[it]))
             } else Quality(BitDepth.entries.map { "${it.bits}-bit" }, s.depth.ordinal, "") {
@@ -359,6 +361,20 @@ private fun FormatMenu(vm: Converter) {
         }
     }
 }
+
+/** Fades a side to transparent only while there is more to scroll in that direction. */
+private fun Modifier.fadingEdges(scroll: ScrollState) = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val w = 40.dp.toPx()
+        if (scroll.canScrollBackward) drawRect(
+            Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = w),
+            size = Size(w, size.height), blendMode = BlendMode.DstIn)
+        if (scroll.canScrollForward) drawRect(
+            Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - w, endX = size.width),
+            topLeft = Offset(size.width - w, 0f), size = Size(w, size.height), blendMode = BlendMode.DstIn)
+    }
 
 /** A capsule with a gradient drop that slides to the selected value. */
 @Composable
