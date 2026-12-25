@@ -79,10 +79,11 @@ private fun Tabs(tab: Int, onTab: (Int) -> Unit) {
 
 @Composable
 private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd: () -> Unit, onDone: (Item) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         // centered while empty, then slides up to make room for the list
         val top by animateDpAsState(
-            if (vm.queue.isEmpty()) ((maxHeight - 340.dp) / 2).coerceAtLeast(28.dp) else 28.dp,
+            if (vm.queue.isEmpty()) ((maxHeight - 260.dp) / 2).coerceAtLeast(0.dp) else 28.dp,
             spring(0.75f, 140f), label = "top")
         LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
@@ -107,7 +108,6 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                     }
                 }
             }
-            if (!vm.busy) item { FormatMenu(vm) }
             if (vm.queue.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f))) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,6 +120,9 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                 }
             }
         }
+    }
+    // format choices stay pinned at the bottom
+    if (!vm.busy) Box(Modifier.padding(horizontal = 20.dp)) { FormatMenu(vm) }
     }
 }
 
@@ -278,20 +281,72 @@ private fun SeekBar() {
     }
 }
 
+/** Each format is a small orb that fills with liquid when chosen, echoing the main button. */
 @Composable
 private fun FormatMenu(vm: Converter) {
     val s = vm.settings
-    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Format output", style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutFormat.entries.filter { it != OutFormat.OPUS || android.os.Build.VERSION.SDK_INT >= 29 }.forEach {
-                Pill(it.label, s.format == it) { vm.update(s.copy(format = it)) }
+    val phase by rememberInfiniteTransition(label = "f").animateFloat(0f, (2 * PI).toFloat(),
+        infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "fp")
+    val dim = MaterialTheme.colorScheme.surfaceVariant
+    val formats = OutFormat.entries.filter { it != OutFormat.OPUS || android.os.Build.VERSION.SDK_INT >= 29 }
+        .sortedBy { it.lossy }
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            formats.forEach { f ->
+                val on = s.format == f
+                val size by animateDpAsState(if (on) 78.dp else 60.dp, spring(0.5f, 300f), label = "size")
+                val level by animateFloatAsState(if (on) 0.72f else 0f, spring(0.7f, 60f), label = "fill")
+                Box(Modifier.size(size).clip(CircleShape).background(dim)
+                    .clickable { vm.update(s.copy(format = f)) }, Alignment.Center) {
+                    Canvas(Modifier.fillMaxSize()) {
+                        if (level <= 0.01f) return@Canvas
+                        val base = this.size.height * (1 - level)
+                        val wave = Path().apply {
+                            moveTo(0f, this@Canvas.size.height)
+                            for (i in 0..24) lineTo(this@Canvas.size.width * i / 24,
+                                base + sin(i / 24f * 7f + phase) * 4.dp.toPx())
+                            lineTo(this@Canvas.size.width, this@Canvas.size.height); close()
+                        }
+                        drawPath(wave, Glow)
+                    }
+                    Text(f.label.substringBefore(' '), color = if (on) Color.White
+                        else MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (s.format == OutFormat.AMR) Text("Mono 16 kHz, hanya untuk rekaman suara")
-            else if (s.format.lossy) Bitrate.entries.forEach { Pill("${it.kbps} kbps", s.bitrate == it) { vm.update(s.copy(bitrate = it)) } }
-            else BitDepth.entries.forEach { Pill("${it.bits}-bit", s.depth == it) { vm.update(s.copy(depth = it)) } }
+        Text(when (s.format) {
+            OutFormat.AMR -> "Mono 16 kHz, untuk rekaman suara"
+            OutFormat.FLAC -> "Lossless, tag dan cover ikut tersimpan"
+            else -> if (s.format.lossy) "Lossy, ukuran file kecil" else "Lossless tanpa kompresi, ukuran besar"
+        }, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (s.format != OutFormat.AMR) AnimatedContent(s.format.lossy, label = "quality") { lossy ->
+            if (lossy) Quality(Bitrate.entries.map { "${it.kbps}" }, s.bitrate.ordinal, "kbps") {
+                vm.update(s.copy(bitrate = Bitrate.entries[it]))
+            } else Quality(BitDepth.entries.map { "${it.bits}-bit" }, s.depth.ordinal, "") {
+                vm.update(s.copy(depth = BitDepth.entries[it]))
+            }
+        }
+    }
+}
+
+/** A capsule with a gradient drop that slides to the selected value. */
+@Composable
+private fun Quality(labels: List<String>, selected: Int, unit: String, onSelect: (Int) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).clip(CircleShape)
+        .background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
+        val cell = maxWidth / labels.size
+        val x by animateDpAsState(cell * selected, spring(0.6f, 250f), label = "drop")
+        Box(Modifier.offset(x = x).width(cell).fillMaxHeight().clip(CircleShape).background(Glow))
+        Row(Modifier.fillMaxSize()) {
+            labels.forEachIndexed { i, text ->
+                Box(Modifier.weight(1f).fillMaxHeight().clickable { onSelect(i) }, Alignment.Center) {
+                    Text(if (i == selected && unit.isNotEmpty()) "$text $unit" else text,
+                        color = if (i == selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }
