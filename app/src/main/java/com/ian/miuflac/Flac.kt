@@ -4,6 +4,8 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import kotlin.math.*
 
+class Tags(val fields: List<Pair<String, String>>, val cover: ByteArray?)
+
 /** Minimal lossless 24-bit FLAC encoder: fixed predictors + Rice coding. */
 object Flac {
     private const val BLOCK = 4096
@@ -28,18 +30,26 @@ object Flac {
         return c
     }
 
-    fun write(audio: Audio, os: OutputStream, progress: (Float) -> Unit = {}) {
+    fun write(audio: Audio, os: OutputStream, tags: Tags? = null, progress: (Float) -> Unit = {}) {
         val ch = audio.ch
         val total = ch[0].size
         val head = Bits()
         head.put(0x664C6143, 32)             // fLaC
-        head.put(0x80, 8); head.put(34, 24)  // STREAMINFO, last block
+        val extra = metadata(tags)
+        head.put(if (extra.isEmpty()) 0x80L else 0L, 8); head.put(34, 24)  // STREAMINFO
         head.put(BLOCK.toLong(), 16); head.put(BLOCK.toLong(), 16)
         head.put(0, 24); head.put(0, 24)
         head.put(audio.rate.toLong(), 20); head.put(ch.size - 1L, 3); head.put(23, 5)
         head.put(total.toLong(), 36)
         repeat(4) { head.put(0, 32) }      // MD5 not set
         head.out.writeTo(os)
+        extra.forEachIndexed { i, (type, body) ->
+            val h = Bits()
+            h.put((if (i == extra.lastIndex) 0x80 else 0) + type.toLong(), 8)
+            h.put(body.size.toLong(), 24)
+            h.out.writeTo(os)
+            os.write(body)
+        }
 
         var start = 0; var frame = 0
         while (start < total) {
@@ -59,6 +69,34 @@ object Flac {
             w.out.writeTo(os)
             start += len; frame++
         }
+    }
+
+    /** VORBIS_COMMENT (type 4) and PICTURE (type 6) blocks. */
+    private fun metadata(tags: Tags?): List<Pair<Int, ByteArray>> {
+        if (tags == null) return emptyList()
+        val blocks = ArrayList<Pair<Int, ByteArray>>()
+        if (tags.fields.isNotEmpty()) {
+            val o = ByteArrayOutputStream()
+            fun le(v: Int) { for (s in 0..24 step 8) o.write(v ushr s) } // little-endian here
+            fun text(t: String) { val b = t.toByteArray(Charsets.UTF_8); le(b.size); o.write(b) }
+            text("MiuFlac")
+            le(tags.fields.size)
+            for ((k, v) in tags.fields) text("$k=$v")
+            blocks += 4 to o.toByteArray()
+        }
+        val pic = tags.cover
+        if (pic != null && pic.size > 4 && pic.size < 0xFF0000) { // block length is 24-bit
+            val mime = if (pic[0] == 0x89.toByte() && pic[1] == 'P'.code.toByte()) "image/png" else "image/jpeg"
+            val o = ByteArrayOutputStream()
+            fun be(v: Int) { for (s in 24 downTo 0 step 8) o.write(v ushr s) }
+            be(3) // front cover
+            be(mime.length); o.write(mime.toByteArray())
+            be(0) // description
+            repeat(4) { be(0) } // width, height, depth, colours: unknown
+            be(pic.size); o.write(pic)
+            blocks += 6 to o.toByteArray()
+        }
+        return blocks
     }
 
     private fun utf8(w: Bits, v: Int) {
