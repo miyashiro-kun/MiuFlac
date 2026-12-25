@@ -156,8 +156,13 @@ class Converter(app: Application) : AndroidViewModel(app) {
                             skipped++ // private, members only, paid, deleted or blocked
                         } catch (e: Exception) {
                             // being blocked by YouTube would fail every remaining video too
+                            // a captcha block or a dead connection would fail every remaining video too;
+                            // anything else (HTTP 403, odd video) only skips this one
+                            val offline = e is java.net.UnknownHostException || e is java.net.ConnectException ||
+                                e is java.net.SocketTimeoutException
+                            streak = if (offline) streak + 1 else 0
                             if (total == 1 || e is ReCaptchaException || e is SignInConfirmNotBotException ||
-                                ++streak >= 3) throw e
+                                streak >= 5) throw e
                             errors++; reason = e.message.orEmpty()
                         }
                     }
