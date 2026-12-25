@@ -39,6 +39,13 @@ object Importer {
         return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
     }
 
+    /** Same video, same key, however the link is written. */
+    fun key(url: String): String {
+        if (!isYouTube(url)) return url
+        val uri = Uri.parse(url)
+        return "yt:" + (uri.getQueryParameter("v") ?: uri.lastPathSegment ?: url)
+    }
+
     fun isPlaylist(url: String): Boolean {
         val uri = Uri.parse(url)
         return isYouTube(url) && uri.path == "/playlist" && uri.getQueryParameter("list") != null
