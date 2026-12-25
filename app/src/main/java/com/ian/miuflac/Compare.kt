@@ -8,15 +8,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import kotlin.math.*
 
 @Composable
 fun Comparison(before: Stats, after: Stats) {
-    val old = MaterialTheme.colorScheme.outline
-    val new = MaterialTheme.colorScheme.primary
+    val old = Color.Gray
+    val new = Color(0xFFA020F0)
     var matched by remember { mutableStateOf(true) }
     val small = MaterialTheme.typography.labelSmall
 
@@ -30,15 +33,30 @@ fun Comparison(before: Stats, after: Stats) {
         // Shift "before" by the loudness difference so only tonal changes remain visible.
         val shift = if (matched) (after.lufs - before.lufs).toFloat() else 0f
         val top = max(before.spectrum.max() + shift, after.spectrum.max()) + 3f
-        Canvas(Modifier.fillMaxWidth().height(140.dp)) {
-            val w = size.width / Analysis.BANDS
-            fun h(db: Float) = ((db - (top - 60f)) / 60f).coerceIn(0f, 1f) * size.height
-            for (i in 0 until Analysis.BANDS) {
-                val a = h(before.spectrum[i] + shift)
-                val b = h(after.spectrum[i])
-                drawRect(old, Offset(i * w + w * 0.08f, size.height - a), Size(w * 0.4f, a))
-                drawRect(new, Offset(i * w + w * 0.52f, size.height - b), Size(w * 0.4f, b))
+        val line = MaterialTheme.colorScheme.onSurface
+        Canvas(Modifier.fillMaxWidth().height(180.dp).padding(horizontal = 4.dp)) {
+            repeat(4) { val y = size.height * it / 3; drawLine(old.copy(alpha = 0.2f), Offset(0f, y), Offset(size.width, y)) }
+            fun area(data: FloatArray, add: Float, fill: Color, stroke: Color, dot: Color) {
+                val points = List(Analysis.BANDS) {
+                    val h = ((data[it] + add - (top - 60f)) / 60f).coerceIn(0f, 1f)
+                    Offset(size.width * it / (Analysis.BANDS - 1), size.height * (1 - h))
+                }
+                val path = Path().apply {
+                    moveTo(points[0].x, points[0].y)
+                    points.drop(1).forEach { lineTo(it.x, it.y) }
+                }
+                val under = Path().apply {
+                    addPath(path); lineTo(size.width, size.height); lineTo(0f, size.height); close()
+                }
+                drawPath(under, Brush.verticalGradient(listOf(fill.copy(alpha = 0.8f), fill.copy(alpha = 0f))))
+                drawPath(path, stroke, style = Stroke(2.dp.toPx()))
+                points.forEach {
+                    drawCircle(Color.White, 3.dp.toPx(), it)
+                    drawCircle(dot, 3.dp.toPx(), it, style = Stroke(1.5.dp.toPx()))
+                }
             }
+            area(before.spectrum, shift, Color.Gray, Color.Gray, Color.Gray)
+            area(after.spectrum, 0f, Color(0xFFE81CE8), line, Color(0xFFA020F0))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("30 Hz (bass)", style = small)

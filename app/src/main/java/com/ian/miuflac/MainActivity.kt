@@ -2,6 +2,7 @@ package com.ian.miuflac
 
 import android.app.Application
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -17,8 +18,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,8 +26,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -40,9 +40,16 @@ class Item(val uri: Uri, val name: String) {
     var status by mutableStateOf("Menunggu")
     var before by mutableStateOf<Stats?>(null)
     var after by mutableStateOf<Stats?>(null)
+    var output by mutableStateOf<Uri?>(null)
 }
 
 class Converter(app: Application) : AndroidViewModel(app) {
+    companion object {
+        // one per process, so conversion survives the activity being closed
+        private var instance: Converter? = null
+        fun get(app: Application) = instance ?: Converter(app).also { instance = it }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val queue = mutableStateListOf<Item>()
     var settings by mutableStateOf(Settings.load(app)); private set
     var skipped by mutableStateOf(emptySet<Int>()); private set // stages not run with these settings
@@ -52,6 +59,10 @@ class Converter(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     var summary by mutableStateOf(""); private set
+
+    @Volatile private var stopRequested = false
+    fun stop() { stopRequested = true }
+    fun remove(item: Item) { if (!busy) { queue.remove(item); current = 0; summary = "" } }
 
     fun update(new: Settings) {
         settings = new
@@ -73,8 +84,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
 
     fun pick(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        queue.clear(); summary = ""; current = 0; failed = false
-        for (uri in uris) {
+        queue.removeAll { it.status == "Selesai" }; summary = ""; current = 0; failed = false
+        for (uri in uris.filter { u -> queue.none { it.uri == u } }) {
             var name = "audio"
             getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use {
                 if (it.moveToFirst()) name = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
@@ -85,26 +96,32 @@ class Converter(app: Application) : AndroidViewModel(app) {
 
     fun convertAll(tree: Uri) {
         if (busy || queue.isEmpty()) return
-        busy = true; summary = ""
+        busy = true; summary = ""; stopRequested = false; current = 0; stage = 0
         val options = settings
         skipped = when {
             options.preset == Preset.ORIGINAL -> (1..8).toSet()
             options.loudness == Loudness.OFF -> setOf(7)
             else -> emptySet()
         }
-        queue.forEach { it.status = "Menunggu"; it.before = null; it.after = null }
-        viewModelScope.launch(Dispatchers.Default) {
+        queue.forEach { it.status = "Menunggu"; it.before = null; it.after = null; it.output = null }
+        Player.stop()
+        getApplication<Application>().startForegroundService(
+            Intent(getApplication(), ConvertService::class.java))
+        scope.launch {
             var ok = 0
-            queue.forEachIndexed { i, item ->
+            for ((i, item) in queue.withIndex()) {
+                if (stopRequested) break
                 current = i + 1; item.status = "Dikerjakan"
                 if (convert(item, tree, options)) ok++
             }
-            summary = "$ok dari ${queue.size} berhasil"
+            summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil"
             busy = false
         }
     }
 
     private fun report(s: Int, f: Float) {
+        // cancel at the next progress step; a finished file is kept
+        if (stopRequested && s < STAGES.size) throw CancellationException()
         // avoid recomposing for changes smaller than 1%
         if (s != stage || f < 0 || f >= 1f || abs(f - fraction) >= 0.01f) { stage = s; fraction = f }
     }
@@ -128,23 +145,29 @@ class Converter(app: Application) : AndroidViewModel(app) {
                 Flac.write(audio, out, tags) { report(9, it) }
             }
             report(STAGES.size, 1f)
+            item.output = target
             item.status = "Selesai"
             true
         } catch (e: Throwable) {
             target?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
             item.after = null
-            item.status = "Gagal: ${e.message}"
-            failed = true
+            item.status = if (e is CancellationException) "Dibatalkan" else "Gagal: ${e.message}"
+            failed = e !is CancellationException
             false
         }
     }
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) Player.stop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val vm: Converter = viewModel()
+            val vm = Converter.get(application)
             val dark = when (vm.settings.theme) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -167,7 +190,8 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Screen(vm: Converter = viewModel()) {
+fun Screen(vm: Converter) {
+    val notify = rememberLauncherForActivityResult(RequestPermission()) {}
     val open = rememberLauncherForActivityResult(OpenMultipleDocuments()) { vm.pick(it) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var convertAfterPick by rememberSaveable { mutableStateOf(false) }
@@ -180,16 +204,12 @@ fun Screen(vm: Converter = viewModel()) {
     BackHandler(showSettings) { showSettings = false }
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
-    var expanded by remember { mutableStateOf<Item?>(null) }
     Scaffold(topBar = {
         // The app bar paints behind the status bar, so both share one tint.
         CenterAlignedTopAppBar(
             title = { Text(if (showSettings) "Pengaturan" else "MiuFlac") },
             navigationIcon = {
                 if (showSettings) TextButton(onClick = { showSettings = false }) { Text("Kembali") }
-            },
-            actions = {
-                if (!showSettings) TextButton(onClick = { showSettings = true }, enabled = !vm.busy) { Text("Pengaturan") }
             },
             colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                 containerColor = colors.primaryContainer,
@@ -198,69 +218,19 @@ fun Screen(vm: Converter = viewModel()) {
     }) { pad ->
         if (showSettings) SettingsContent(vm.settings, vm.folderName(), vm::update,
             onPickFolder = { convertAfterPick = false; folder.launch(null) }, modifier = Modifier.padding(pad))
-        else Column(
-            Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FilledTonalButton(onClick = { open.launch(arrayOf("audio/*")) }, enabled = !vm.busy,
-                modifier = Modifier.fillMaxWidth()) { Text("Pilih file audio") }
-            Button(onClick = {
+        else ConvertScreen(vm,
+            onAdd = { open.launch(arrayOf("audio/*")) },
+            onSettings = { showSettings = true },
+            onStart = {
+                if (Build.VERSION.SDK_INT >= 33 &&
+                    ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                    notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 val saved = vm.settings.folder
                 // ask again if the saved permission was revoked
                 if (saved != null && ctx.contentResolver.persistedUriPermissions.any { it.uri == saved && it.isWritePermission })
                     vm.convertAll(saved)
                 else { convertAfterPick = true; folder.launch(null) }
-            }, enabled = vm.queue.isNotEmpty() && !vm.busy,
-                modifier = Modifier.fillMaxWidth()) { Text(if (vm.settings.folder == null) "Pilih folder dan konversi" else "Konversi") }
-            Text("Preset: ${vm.settings.preset.label}" + (vm.folderName()?.let { " · Folder: $it" } ?: ""),
-                style = MaterialTheme.typography.bodySmall)
-            if (vm.current > 0) Steps(vm)
-            if (vm.summary.isNotEmpty()) Text(vm.summary, style = MaterialTheme.typography.titleMedium)
-            vm.queue.forEach { item ->
-                val before = item.before
-                val after = item.after
-                ElevatedCard(Modifier.fillMaxWidth()) {
-                    ListItem(headlineContent = { Text(item.name) }, supportingContent = { Text(item.status) })
-                    if (before != null && after != null) {
-                        TextButton(onClick = { expanded = if (expanded === item) null else item },
-                            modifier = Modifier.padding(horizontal = 8.dp)) {
-                            Text(if (expanded === item) "Tutup perbandingan" else "Lihat sebelum / sesudah")
-                        }
-                        if (expanded === item) Box(Modifier.padding(16.dp)) { Comparison(before, after) }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Steps(vm: Converter) {
-    val colors = MaterialTheme.colorScheme
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("File ${vm.current} dari ${vm.queue.size}", style = MaterialTheme.typography.titleSmall)
-            STAGES.forEachIndexed { i, label ->
-                val skip = i in vm.skipped
-                val done = i < vm.stage && !skip
-                val active = i == vm.stage
-                val error = active && vm.failed
-                Column {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                            color = if (done || active) colors.onSurface else colors.outline)
-                        Text(
-                            when { skip -> "dilewati"; done -> "✓ selesai"; error -> "gagal"; active -> "dikerjakan"; else -> "menunggu" },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = when { error -> colors.error; done || active -> colors.primary; else -> colors.outline })
-                    }
-                    if (active && !error) {
-                        val bar = Modifier.fillMaxWidth().padding(top = 6.dp)
-                        if (vm.fraction < 0) LinearProgressIndicator(modifier = bar)
-                        else LinearProgressIndicator(progress = { vm.fraction }, modifier = bar)
-                    }
-                }
-            }
-        }
+            },
+            modifier = Modifier.padding(pad))
     }
 }
