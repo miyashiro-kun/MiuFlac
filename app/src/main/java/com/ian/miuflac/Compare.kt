@@ -4,6 +4,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,7 +21,7 @@ import java.util.Locale
 import kotlin.math.*
 
 private val Purple = Color(0xFF8B3DFF)
-private val Magenta = Color(0xFFFF4FD8)
+private val Yellow = Color(0xFFFFC928)
 
 @Composable
 fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
@@ -33,56 +34,85 @@ fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
 @Composable
 private fun animateColorAsStatePill(c: Color) = androidx.compose.animation.animateColorAsState(c, label = "pill")
 
-/** One chart: "before" left of the handle, "after" right of it. Drag to wipe. */
+/** Smooth curves: "after" filled purple, "before" dashed yellow. Touch to inspect a point. */
 @Composable
 fun Comparison(before: Stats, after: Stats) {
     var wave by remember { mutableStateOf(false) }
     var matched by remember { mutableStateOf(true) }
-    var split by remember { mutableFloatStateOf(0.5f) }
-    var dragging by remember { mutableStateOf(false) }
-    val intro = remember { Animatable(1f) }
-    LaunchedEffect(Unit) { intro.animateTo(0.5f, spring(0.55f, 60f)) }
-    val cut = if (dragging || !intro.isRunning && split != 0.5f) split else intro.value
-    val morph by animateFloatAsState(if (wave) 1f else 0f, spring(0.8f, 120f), label = "morph")
+    var mark by remember { mutableStateOf<Int?>(null) }
+    val reveal = remember { Animatable(0f) }
+    LaunchedEffect(wave) { reveal.snapTo(0f); reveal.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
+    val morph by animateFloatAsState(if (wave) 1f else 0f, spring(0.8f, 90f), label = "morph")
     val shift by animateFloatAsState(if (matched) (after.lufs - before.lufs).toFloat() else 0f, label = "shift")
     val top = max(before.spectrum.max() + shift, after.spectrum.max()) + 3f
     val peak = max(0.01f, max(before.wave.max(), after.wave.max()))
+    val n = 24
+    fun avg(a: FloatArray, i: Int) = a.copyOfRange(i * a.size / n, (i + 1) * a.size / n).average().toFloat()
+    fun level(s: Stats, add: Float, i: Int): Float {
+        val spec = ((avg(s.spectrum, i) + add - (top - 60f)) / 60f).coerceIn(0f, 1f)
+        return spec + (avg(s.wave, i) / peak - spec) * morph
+    }
+    val grey = Color(0xFF9A94A8)
 
     Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill("Spektrum", !wave) { wave = false }
-            Pill("Gelombang", wave) { wave = true }
+            Pill("Spektrum", !wave) { wave = false; mark = null }
+            Pill("Gelombang", wave) { wave = true; mark = null }
         }
-        Canvas(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(onDragStart = { dragging = true; split = it.x / size.width }) { change, _ ->
-                    split = (change.position.x / size.width).coerceIn(0f, 1f)
+        Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xFF0B0710)).padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("● Sesudah", color = Purple, style = MaterialTheme.typography.labelMedium)
+                Text("┅ Sebelum", color = Yellow, style = MaterialTheme.typography.labelMedium)
+            }
+            Canvas(Modifier.fillMaxWidth().height(170.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { mark = (it.x / size.width * (n - 1)).roundToInt().coerceIn(0, n - 1) }
                 }
-            }) {
-            val n = 80
-            // bars morph from a bottom-anchored spectrum into a centred waveform
-            fun bars(s: Stats, add: Float, brush: Brush) {
-                val w = size.width / n
-                for (i in 0 until n) {
-                    val spec = ((s.spectrum[i * s.spectrum.size / n] + add - (top - 60f)) / 60f).coerceIn(0f, 1f)
-                    val amp = s.wave[i * s.wave.size / n] / peak
-                    val h = max(2f, (spec + (amp - spec) * morph) * size.height * 0.85f)
-                    val y = (size.height - h) * (1f - 0.5f * morph)
-                    drawRoundRect(brush, Offset(i * w + w * 0.15f, y), Size(w * 0.7f, h), CornerRadius(w))
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, _ ->
+                        mark = (change.position.x / size.width * (n - 1)).roundToInt().coerceIn(0, n - 1)
+                    }
+                }) {
+                val pad = 6.dp.toPx()
+                fun point(v: Float, i: Int) =
+                    Offset(size.width * i / (n - 1), size.height - pad - v * (size.height - 2 * pad))
+                fun curve(s: Stats, add: Float) = Path().apply {
+                    var last = point(level(s, add, 0), 0)
+                    moveTo(last.x, last.y)
+                    for (i in 1 until n) {
+                        val next = point(level(s, add, i), i)
+                        val mid = (last.x + next.x) / 2
+                        cubicTo(mid, last.y, mid, next.y, next.x, next.y)
+                        last = next
+                    }
+                }
+                clipRect(right = size.width * reveal.value) {
+                    val line = curve(after, 0f)
+                    val fill = Path().apply {
+                        addPath(line); lineTo(size.width, size.height); lineTo(0f, size.height); close()
+                    }
+                    drawPath(fill, Brush.verticalGradient(listOf(Purple.copy(alpha = 0.45f), Purple.copy(alpha = 0.03f))))
+                    drawPath(line, Purple, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round))
+                    drawPath(curve(before, shift), Yellow, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 7.dp.toPx()))))
+                }
+                mark?.let {
+                    val p = point(level(after, 0f, it), it)
+                    drawLine(grey.copy(alpha = 0.4f), Offset(p.x, 0f), Offset(p.x, size.height), 1.dp.toPx())
+                    drawCircle(Color.White, 5.dp.toPx(), p)
+                    drawCircle(Yellow, 5.dp.toPx(), point(level(before, shift, it), it))
                 }
             }
-            val x = size.width * cut
-            clipRect(right = x) { bars(before, shift, SolidColor(Color.Gray)) }
-            clipRect(left = x) { bars(after, 0f, Brush.verticalGradient(listOf(Magenta, Purple))) }
-            drawLine(Magenta, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-            drawCircle(Color.White, 10.dp.toPx(), Offset(x, size.height / 2))
-            drawCircle(Purple, 10.dp.toPx(), Offset(x, size.height / 2), style = Stroke(3.dp.toPx()))
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Sebelum", color = Color.Gray)
-            Text("Geser garisnya", style = MaterialTheme.typography.labelSmall)
-            Text("Sesudah", color = Purple)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                val labels = if (wave) listOf("Awal", "Tengah", "Akhir") else listOf("30 Hz", "260 Hz", "2,3 kHz", "20 kHz")
+                labels.forEach { Text(it, color = grey, style = MaterialTheme.typography.labelSmall) }
+            }
+            mark?.let {
+                val text = if (wave) "Puncak: %.0f%% → %.0f%%".format(avg(before.wave, it) * 100, avg(after.wave, it) * 100)
+                else "Selisih di titik ini: %+.1f dB".format(avg(after.spectrum, it) - avg(before.spectrum, it) - shift)
+                Text(text, color = Color.White, style = MaterialTheme.typography.labelMedium)
+            }
         }
         if (!wave) Pill(if (matched) "Volume disamakan" else "Volume asli", matched) { matched = !matched }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
