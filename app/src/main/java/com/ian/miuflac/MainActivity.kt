@@ -64,6 +64,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
     fun stop() { stopRequested = true }
     fun remove(item: Item) { if (!busy) { queue.remove(item); current = 0; summary = "" } }
 
+    fun clearQueue() { if (!busy) { queue.clear(); current = 0; summary = "" } }
+
     fun update(new: Settings) {
         settings = new
         new.save(getApplication())
@@ -189,7 +191,11 @@ class MainActivity : ComponentActivity() {
                 background = c(0xFF140F1F), surface = c(0xFF140F1F), surfaceVariant = c(0xFF2A2040))
             else lightColorScheme(primary = violet, background = c(0xFFF8F4FF), surface = c(0xFFF8F4FF),
                 surfaceVariant = c(0xFFE9DFFA))
-            MaterialTheme(colorScheme = colors) { Screen(vm) }
+            MaterialTheme(colorScheme = colors) {
+                // no ripple anywhere in the app
+                @OptIn(ExperimentalMaterial3Api::class)
+                CompositionLocalProvider(LocalRippleConfiguration provides null) { Screen(vm) }
+            }
         }
     }
 }

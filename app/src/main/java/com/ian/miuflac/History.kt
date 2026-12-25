@@ -47,5 +47,7 @@ object History {
         while (list.size > 50) delete(ctx, list.last())
     }
 
+    fun clear(ctx: Context) { list.toList().forEach { delete(ctx, it) } }
+
     fun delete(ctx: Context, e: Entry) { File(dir(ctx), e.time.toString()).delete(); list.remove(e) }
 }

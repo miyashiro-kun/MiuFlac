@@ -7,6 +7,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -28,19 +29,9 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
     var tab by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<Long?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(200.dp).height(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                val x by animateDpAsState(if (tab == 0) 0.dp else 100.dp, spring(0.7f, 300f), label = "tab")
-                Box(Modifier.offset(x = x).size(100.dp, 44.dp).clip(CircleShape).background(Glow))
-                Row {
-                    listOf("Studio", "Riwayat").forEachIndexed { i, label ->
-                        Box(Modifier.size(100.dp, 44.dp).clickable { tab = i }, Alignment.Center) {
-                            Text(label, color = if (tab == i) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
+    Column(modifier.fillMaxSize()) {
+        Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Tabs(tab) { tab = it }
             Spacer(Modifier.weight(1f))
             TextButton(onAdd, enabled = !vm.busy) { Text("+ File") }
             IconButton(onSettings, enabled = !vm.busy) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
@@ -62,37 +53,87 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
         dismissButton = { TextButton({ confirm = false }) { Text("Lanjutkan") } })
 }
 
+/** Underline that stretches like liquid: the leading edge moves faster than the trailing one. */
+@Composable
+private fun Tabs(tab: Int, onTab: (Int) -> Unit) {
+    val fast = spring<androidx.compose.ui.unit.Dp>(0.65f, 500f)
+    val slow = spring<androidx.compose.ui.unit.Dp>(0.8f, 120f)
+    val left by animateDpAsState(if (tab == 0) 8.dp else 104.dp, if (tab == 0) fast else slow, label = "l")
+    val right by animateDpAsState(if (tab == 0) 88.dp else 184.dp, if (tab == 1) fast else slow, label = "r")
+    Box(Modifier.width(192.dp).height(48.dp)) {
+        Row {
+            listOf("Studio", "Riwayat").forEachIndexed { i, label ->
+                val scale by animateFloatAsState(if (tab == i) 1.15f else 0.9f, spring(0.6f, 300f), label = "s")
+                Box(Modifier.size(96.dp, 44.dp).clickable { onTab(i) }, Alignment.Center) {
+                    Text(label, Modifier.scale(scale).alpha(if (tab == i) 1f else 0.5f),
+                        style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.BottomStart).offset(x = left).width((right - left).coerceAtLeast(8.dp))
+            .height(5.dp).clip(CircleShape).background(Glow))
+    }
+}
+
 @Composable
 private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd: () -> Unit, onDone: (Item) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(bottom = 24.dp)) {
-        item { Orb(vm) { if (vm.busy) onStop() else if (vm.queue.isEmpty()) onAdd() else onStart() } }
-        item {
-            val label = when {
-                vm.busy -> STAGES[vm.stage.coerceAtMost(STAGES.lastIndex)]
-                vm.summary.isNotEmpty() -> vm.summary
-                vm.queue.isEmpty() -> "Tambahkan lagu untuk mulai"
-                else -> "${vm.queue.size} file siap, preset ${vm.settings.preset.label}"
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // centered while empty, then slides up to make room for the list
+        val top by animateDpAsState(
+            if (vm.queue.isEmpty()) ((maxHeight - 340.dp) / 2).coerceAtLeast(28.dp) else 28.dp,
+            spring(0.75f, 140f), label = "top")
+        LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+            item {
+                Spacer(Modifier.height(top))
+                Orb(vm) { if (vm.busy) onStop() else if (vm.queue.isEmpty()) onAdd() else onStart() }
             }
-            AnimatedContent(label, label = "stage", transitionSpec = {
-                (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
-            }) { Text(it, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
-        }
-        items(vm.queue, key = { it.uri.toString() }) { item ->
-            val active = vm.busy && vm.queue.getOrNull(vm.current - 1) === item
-            val a by animateFloatAsState(if (active || !vm.busy) 1f else 0.45f, label = "a")
-            val glow by animateFloatAsState(if (active) 0.25f else 0f, tween(500), label = "g")
-            Row(Modifier.animateItem().fillMaxWidth().clip(CircleShape).background(Violet.copy(alpha = glow))
-                .clickable(enabled = item.status == "Selesai") { onDone(item) }.alpha(a).padding(16.dp, 12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(if (item.status == "Selesai") "Selesai, ketuk untuk bandingkan" else item.status,
-                        style = MaterialTheme.typography.labelSmall)
+            item {
+                val label = when {
+                    vm.busy -> STAGES[vm.stage.coerceAtMost(STAGES.lastIndex)]
+                    vm.summary.isNotEmpty() -> vm.summary
+                    vm.queue.isEmpty() -> "Tambahkan lagu untuk mulai"
+                    else -> "${vm.queue.size} file siap, preset ${vm.settings.preset.label}"
                 }
-                if (!vm.busy && item.status != "Selesai") Text("✕", Modifier.clickable { vm.remove(item) }.padding(8.dp))
+                AnimatedContent(label, Modifier.padding(vertical = 20.dp), label = "stage",
+                    contentAlignment = Alignment.Center, transitionSpec = {
+                        (slideInVertically { it } + fadeIn() + scaleIn(initialScale = 0.8f)) togetherWith
+                            (slideOutVertically { -it } + fadeOut()) using SizeTransform(clip = false)
+                    }) {
+                    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+                        Text(it, Modifier.padding(20.dp, 10.dp), textAlign = TextAlign.Center)
+                    }
+                }
+            }
+            if (vm.queue.isNotEmpty()) item {
+                Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f))) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${vm.queue.size} file", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            TextButton(vm::clearQueue, enabled = !vm.busy) { Text("Bersihkan") }
+                        }
+                        vm.queue.forEach { item -> key(item.uri) { QueueRow(vm, item, onDone) } }
+                    }
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun QueueRow(vm: Converter, item: Item, onDone: (Item) -> Unit) {
+    val active = vm.busy && vm.queue.getOrNull(vm.current - 1) === item
+    val a by animateFloatAsState(if (active || !vm.busy) 1f else 0.45f, label = "a")
+    val glow by animateFloatAsState(if (active) 0.3f else 0f, tween(500), label = "g")
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(Violet.copy(alpha = glow))
+        .clickable(enabled = item.status == "Selesai") { onDone(item) }.alpha(a).padding(18.dp, 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (item.status == "Selesai") "Selesai, ketuk untuk bandingkan" else item.status,
+                style = MaterialTheme.typography.labelSmall)
+        }
+        if (!vm.busy && item.status != "Selesai") Text("✕", Modifier.clickable { vm.remove(item) }.padding(8.dp))
     }
 }
 
@@ -145,31 +186,53 @@ private fun Orb(vm: Converter, onClick: () -> Unit) {
 @Composable
 private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
     val ctx = LocalContext.current
+    var ask by remember { mutableStateOf(false) }
     if (History.list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
         Text("Hasil konversi akan tersimpan di sini")
-    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${History.list.size} lagu", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
+                TextButton({ ask = true }) { Text("Bersihkan riwayat") }
+            }
+        }
         items(History.list, key = { it.time }) { e ->
-            Column(Modifier.animateItem().fillMaxWidth()
-                .animateContentSize(spring(0.8f, 300f)).clickable { onOpen(if (open == e.time) null else e.time) }
-                .padding(vertical = 12.dp)) {
-                Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-                Text("Preset ${e.preset}", style = MaterialTheme.typography.labelSmall)
-                Canvas(Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp)) {
-                    val w = size.width / e.after.wave.size
-                    val top = max(e.after.wave.max(), 0.01f)
-                    e.after.wave.forEachIndexed { i, v ->
-                        val h = v / top * size.height
-                        drawRect(Glow, Offset(i * w, (size.height - h) / 2), Size(w * 0.6f, h))
+            val expanded = open == e.time
+            val corner by animateDpAsState(if (expanded) 32.dp else 48.dp, label = "c")
+            val spin by animateFloatAsState(if (expanded) 180f else 0f, spring(0.6f, 80f), label = "spin")
+            Column(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(corner))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .animateContentSize(spring(0.75f, 250f)).padding(12.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { onOpen(if (expanded) null else e.time) },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    // the song's waveform wrapped into a disc
+                    Canvas(Modifier.size(64.dp).rotate(spin)) {
+                        val top = max(e.after.wave.max(), 0.01f)
+                        for (i in 0 until 48) {
+                            val a = (i * 2 * PI / 48).toFloat()
+                            val dir = Offset(cos(a), sin(a))
+                            val len = e.after.wave[i * e.after.wave.size / 48] / top * size.width * 0.24f
+                            drawLine(Glow, center + dir * (size.width * 0.22f),
+                                center + dir * (size.width * 0.24f + len), 2.dp.toPx(), StrokeCap.Round)
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                        Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                        Text("Preset ${e.preset}, ${android.text.format.DateUtils.getRelativeTimeSpanString(e.time)}",
+                            style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                if (open == e.time) {
-                    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton({ Player.toggle(ctx, e.source, e.output) }) {
-                            Text(if (Player.playing == e.source) "■ Stop" else "▶ Asli")
+                if (expanded) {
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Pill(if (Player.playing == e.source) "■ Asli" else "▶ Asli", Player.playing == e.source) {
+                            Player.toggle(ctx, e.source, e.output)
                         }
-                        Button({ Player.toggle(ctx, e.output, e.source) }) {
-                            Text(if (Player.playing == e.output) "■ Stop" else "▶ Hasil")
+                        Pill(if (Player.playing == e.output) "■ Hasil" else "▶ Hasil", Player.playing == e.output) {
+                            Player.toggle(ctx, e.output, e.source)
                         }
+                        Spacer(Modifier.weight(1f))
                         TextButton({ Player.stop(); History.delete(ctx, e) }) { Text("Hapus") }
                     }
                     Comparison(e.before, e.after)
@@ -177,4 +240,10 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
             }
         }
     }
+    if (ask) AlertDialog(
+        onDismissRequest = { ask = false },
+        title = { Text("Bersihkan semua riwayat?") },
+        text = { Text("Data perbandingan dihapus. File FLAC hasil konversi tetap ada.") },
+        confirmButton = { TextButton({ Player.stop(); History.clear(ctx); ask = false }) { Text("Bersihkan") } },
+        dismissButton = { TextButton({ ask = false }) { Text("Batal") } })
 }
