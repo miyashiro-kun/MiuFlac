@@ -34,7 +34,7 @@ object Importer {
     fun link(text: String): String? =
         Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(text)?.value?.trimEnd('.', ',', ')', '"')
 
-    private fun isYouTube(url: String): Boolean {
+    fun isYouTube(url: String): Boolean {
         val host = Uri.parse(url).host?.lowercase() ?: return false
         return host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
     }
