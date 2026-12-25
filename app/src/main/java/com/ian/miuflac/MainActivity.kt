@@ -146,6 +146,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
             }
             report(STAGES.size, 1f)
             item.output = target
+            History.add(getApplication(), Entry(System.currentTimeMillis(), item.name, item.uri, target!!,
+                options.preset.label, item.before!!, item.after!!))
             item.status = "Selesai"
             true
         } catch (e: Throwable) {
@@ -168,6 +170,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val vm = Converter.get(application)
+            History.load(application)
             val dark = when (vm.settings.theme) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -180,9 +183,12 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
             val ctx = LocalContext.current
-            val colors = if (Build.VERSION.SDK_INT >= 31) {
-                if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-            } else if (dark) darkColorScheme() else lightColorScheme()
+            val violet = androidx.compose.ui.graphics.Color(0xFF8B3DFF)
+            fun c(v: Long) = androidx.compose.ui.graphics.Color(v)
+            val colors = if (dark) darkColorScheme(primary = violet, onPrimary = c(0xFFFFFFFF),
+                background = c(0xFF140F1F), surface = c(0xFF140F1F), surfaceVariant = c(0xFF2A2040))
+            else lightColorScheme(primary = violet, background = c(0xFFF8F4FF), surface = c(0xFFF8F4FF),
+                surfaceVariant = c(0xFFE9DFFA))
             MaterialTheme(colorScheme = colors) { Screen(vm) }
         }
     }
@@ -204,20 +210,13 @@ fun Screen(vm: Converter) {
     BackHandler(showSettings) { showSettings = false }
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
-    Scaffold(topBar = {
-        // The app bar paints behind the status bar, so both share one tint.
-        CenterAlignedTopAppBar(
-            title = { Text(if (showSettings) "Pengaturan" else "MiuFlac") },
-            navigationIcon = {
-                if (showSettings) TextButton(onClick = { showSettings = false }) { Text("Kembali") }
-            },
-            colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                containerColor = colors.primaryContainer,
-                scrolledContainerColor = colors.primaryContainer,
-                titleContentColor = colors.onPrimaryContainer))
-    }) { pad ->
-        if (showSettings) SettingsContent(vm.settings, vm.folderName(), vm::update,
-            onPickFolder = { convertAfterPick = false; folder.launch(null) }, modifier = Modifier.padding(pad))
+    Scaffold { pad ->
+        androidx.compose.animation.Crossfade(showSettings, label = "screen") { inSettings ->
+        if (inSettings) Column(Modifier.padding(pad)) {
+            TextButton(onClick = { showSettings = false }) { Text("‹ Kembali") }
+            SettingsContent(vm.settings, vm.folderName(), vm::update,
+                onPickFolder = { convertAfterPick = false; folder.launch(null) }, modifier = Modifier)
+        }
         else ConvertScreen(vm,
             onAdd = { open.launch(arrayOf("audio/*")) },
             onSettings = { showSettings = true },
@@ -232,5 +231,6 @@ fun Screen(vm: Converter) {
                 else { convertAfterPick = true; folder.launch(null) }
             },
             modifier = Modifier.padding(pad))
+        }
     }
 }

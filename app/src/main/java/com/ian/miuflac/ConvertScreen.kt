@@ -1,161 +1,180 @@
 package com.ian.miuflac
 
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlin.math.*
+
+private val Violet = Color(0xFF8B3DFF)
+private val Pink = Color(0xFFFF4FD8)
+private val Glow = Brush.linearGradient(listOf(Violet, Pink))
 
 @Composable
 fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onStart: () -> Unit, modifier: Modifier) {
+    var tab by remember { mutableIntStateOf(0) }
+    var open by remember { mutableStateOf<Long?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Item?>(null) }
-    val running = if (vm.busy) vm.queue.getOrNull(vm.current - 1) else null
-    val shown = running ?: selected?.takeIf { it in vm.queue } ?: vm.queue.getOrNull((vm.current - 1).coerceAtLeast(0))
-    val list = rememberLazyListState()
-    LaunchedEffect(vm.current) { if (vm.current > 0) list.animateScrollToItem(vm.current - 1) }
-
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        // antrean + tombol tambah dan pengaturan
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedCard(Modifier.weight(1f).height(152.dp)) {
-                if (vm.queue.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) { Text("Tekan + untuk menambah file") }
-                else LazyColumn(state = list, contentPadding = PaddingValues(8.dp)) {
-                    items(vm.queue) { item ->
-                        Row(Modifier.fillMaxWidth().alpha(if (item === shown) 1f else 0.4f)
-                            .clickable(enabled = !vm.busy) { selected = item }.padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(item.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (item.status == "Selesai") Text("✓", color = MaterialTheme.colorScheme.primary)
-                            else if (!vm.busy) Text("✕", Modifier.clickable { vm.remove(item) }.padding(horizontal = 8.dp)
-                                .semantics { contentDescription = "Hapus ${item.name}" })
+    Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(200.dp).height(44.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                val x by animateDpAsState(if (tab == 0) 0.dp else 100.dp, spring(0.7f, 300f), label = "tab")
+                Box(Modifier.offset(x = x).size(100.dp, 44.dp).clip(CircleShape).background(Glow))
+                Row {
+                    listOf("Studio", "Riwayat").forEachIndexed { i, label ->
+                        Box(Modifier.size(100.dp, 44.dp).clickable { tab = i }, Alignment.Center) {
+                            Text(label, color = if (tab == i) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton(onAdd, enabled = !vm.busy) {
-                    Text("+", Modifier.semantics { contentDescription = "Tambah file" }, style = MaterialTheme.typography.headlineSmall)
-                }
-                FilledTonalIconButton(onSettings, enabled = !vm.busy) {
-                    Text("⚙", Modifier.semantics { contentDescription = "Pengaturan" }, style = MaterialTheme.typography.titleLarge)
-                }
-            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onAdd, enabled = !vm.busy) { Text("+ File") }
+            IconButton(onSettings, enabled = !vm.busy) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
-
-        // progres melingkari tombol stop
-        BoxWithConstraints(Modifier.fillMaxWidth().height(272.dp), contentAlignment = Alignment.CenterStart) {
-            val stages = STAGES.indices.filter { it !in vm.skipped }
-            val now = if (vm.current == 0) 0 else stages.count { it < vm.stage }
-            val cardWidth = maxWidth - 104.dp
-            stages.forEachIndexed { i, s ->
-                key(s) { StageCard(vm, s, i - now, cardWidth) }
-            }
-            StopButton(vm.busy, enabled = vm.busy || vm.queue.isNotEmpty()) { if (vm.busy) confirm = true else onStart() }
-        }
-        if (vm.summary.isNotEmpty()) Text(vm.summary, style = MaterialTheme.typography.titleMedium)
-
-        // info file
-        ElevatedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Info file", style = MaterialTheme.typography.titleMedium)
-                if (shown == null) Text("Belum ada file.") else {
-                    Text(shown.name)
-                    Text("Status: ${shown.status}")
-                    Text("File ${vm.queue.indexOf(shown) + 1} dari ${vm.queue.size}")
-                    Text("Preset: ${vm.settings.preset.label}")
-                    Text("Folder: ${vm.folderName() ?: "belum dipilih"}")
-                    val ctx = androidx.compose.ui.platform.LocalContext.current
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val out = shown.output
-                        FilledTonalButton({ Player.toggle(ctx, shown.uri, out) }) {
-                            Text(if (Player.playing == shown.uri) "■ Stop" else "▶ Asli")
-                        }
-                        if (out != null) Button({ Player.toggle(ctx, out, shown.uri) }) {
-                            Text(if (Player.playing == out) "■ Stop" else "▶ Hasil")
-                        }
-                    }
-                    shown.before?.let { Text("Loudness asli: %.1f LUFS".format(it.lufs)) }
-                    val before = shown.before
-                    val after = shown.after
-                    if (before != null && after != null) Comparison(before, after)
-                }
-            }
+        AnimatedContent(tab, Modifier.weight(1f), label = "page", transitionSpec = {
+            val d = if (targetState > initialState) 1 else -1
+            (slideInHorizontally { it * d } + fadeIn()) togetherWith (slideOutHorizontally { -it * d } + fadeOut())
+        }) { page ->
+            if (page == 0) Studio(vm, onStop = { confirm = true }, onStart = onStart, onAdd = onAdd) { item ->
+                History.list.find { it.output == item.output }?.let { open = it.time; tab = 1 }
+            } else Past(open) { open = it }
         }
     }
-
     if (confirm && vm.busy) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Hentikan konversi?") },
-        text = { Text("File yang sedang diproses dibatalkan. File yang sudah selesai tetap tersimpan.") },
+        text = { Text("File yang sedang diproses dibatalkan. Yang sudah selesai tetap tersimpan.") },
         confirmButton = { TextButton({ vm.stop(); confirm = false }) { Text("Hentikan") } },
         dismissButton = { TextButton({ confirm = false }) { Text("Lanjutkan") } })
 }
 
-/** [pos]: -1 selesai (atas), 0 berjalan (kanan), 1 menunggu (bawah), lainnya tersembunyi. */
 @Composable
-private fun StageCard(vm: Converter, stage: Int, pos: Int, width: androidx.compose.ui.unit.Dp) {
-    val motion = spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)
-    val x by animateDpAsState(when (pos) { 0 -> 104.dp; -1, 1 -> 56.dp; else -> 0.dp }, motion, label = "x")
-    val y by animateDpAsState(96.dp * pos.coerceIn(-2, 2), motion, label = "y")
-    val a by animateFloatAsState(when (pos) { 0 -> 1f; -1, 1 -> 0.4f; else -> 0f }, tween(400), label = "a")
-    if (a == 0f) return
-    val active = pos == 0 && vm.busy
-    ElevatedCard(Modifier.offset(x, y).width(width).height(72.dp).alpha(a)) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.Center) {
-            Text(STAGES[stage], maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(when { pos < 0 -> "Selesai"; active -> "Dikerjakan"; else -> "Menunggu" },
-                style = MaterialTheme.typography.labelMedium)
-            if (active) {
-                val bar = Modifier.fillMaxWidth().padding(top = 6.dp)
-                if (vm.fraction < 0) LinearProgressIndicator(bar)
-                else LinearProgressIndicator({ vm.fraction }, bar)
+private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd: () -> Unit, onDone: (Item) -> Unit) {
+    LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(bottom = 24.dp)) {
+        item { Orb(vm) { if (vm.busy) onStop() else if (vm.queue.isEmpty()) onAdd() else onStart() } }
+        item {
+            val label = when {
+                vm.busy -> STAGES[vm.stage.coerceAtMost(STAGES.lastIndex)]
+                vm.summary.isNotEmpty() -> vm.summary
+                vm.queue.isEmpty() -> "Tambahkan lagu untuk mulai"
+                else -> "${vm.queue.size} file siap, preset ${vm.settings.preset.label}"
+            }
+            AnimatedContent(label, label = "stage", transitionSpec = {
+                (slideInVertically { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
+            }) { Text(it, Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+        }
+        items(vm.queue, key = { it.uri.toString() }) { item ->
+            val active = vm.busy && vm.queue.getOrNull(vm.current - 1) === item
+            val a by animateFloatAsState(if (active || !vm.busy) 1f else 0.45f, label = "a")
+            val glow by animateFloatAsState(if (active) 0.25f else 0f, tween(500), label = "g")
+            Row(Modifier.animateItem().fillMaxWidth().clip(CircleShape).background(Violet.copy(alpha = glow))
+                .clickable(enabled = item.status == "Selesai") { onDone(item) }.alpha(a).padding(16.dp, 12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (item.status == "Selesai") "Selesai, ketuk untuk bandingkan" else item.status,
+                        style = MaterialTheme.typography.labelSmall)
+                }
+                if (!vm.busy && item.status != "Selesai") Text("✕", Modifier.clickable { vm.remove(item) }.padding(8.dp))
             }
         }
     }
 }
 
+/** Liquid fills with total progress; the dots around it are the stages. */
 @Composable
-private fun StopButton(busy: Boolean, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick, Modifier.size(88.dp).semantics { contentDescription = if (busy) "Hentikan konversi" else "Mulai konversi" },
-        enabled = enabled, shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
-        if (busy) Spinner()
-        else Box(contentAlignment = Alignment.Center) { Text("Mulai", Modifier.alpha(if (enabled) 1f else 0.4f)) }
+private fun Orb(vm: Converter, onClick: () -> Unit) {
+    val total = vm.queue.size.coerceAtLeast(1)
+    val file = ((vm.stage + vm.fraction.coerceIn(0f, 1f)) / STAGES.size).coerceAtMost(1f)
+    val target = if (vm.busy) (vm.current - 1 + file) / total else 0f
+    val level by animateFloatAsState(target.coerceIn(0f, 1f), spring(1f, 40f), label = "level")
+    val phase by rememberInfiniteTransition(label = "w").animateFloat(0f, (2 * PI).toFloat(),
+        infiniteRepeatable(tween(if (vm.busy) 1600 else 4200, easing = LinearEasing)), label = "p")
+    val dim = MaterialTheme.colorScheme.surfaceVariant
+    Box(Modifier.size(260.dp).clip(CircleShape).clickable(onClick = onClick), Alignment.Center) {
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.width * 0.39f
+            STAGES.indices.forEach {
+                val ang = (it * 2 * PI / STAGES.size - PI / 2).toFloat()
+                val on = vm.busy && it <= vm.stage
+                val pulse = if (vm.busy && it == vm.stage) 1.5f + 0.4f * sin(phase * 2) else 1f
+                drawCircle(if (on) Pink else dim, 4.dp.toPx() * pulse,
+                    center + Offset(cos(ang), sin(ang)) * (size.width * 0.46f))
+            }
+            drawCircle(dim, r)
+            val circle = Path().apply { addOval(Rect(center, r)) }
+            clipPath(circle) {
+                val base = center.y + r - 2 * r * (0.18f + 0.82f * level)
+                listOf(0f to 0.45f, 2f to 1f).forEach { (shift, alpha) ->
+                    val wave = Path().apply {
+                        moveTo(0f, size.height)
+                        for (i in 0..48) {
+                            val x = size.width * i / 48
+                            lineTo(x, base + sin(i / 48f * 9f + phase + shift) * 7.dp.toPx())
+                        }
+                        lineTo(size.width, size.height); close()
+                    }
+                    drawPath(wave, Glow, alpha = alpha)
+                }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (vm.busy) "${(level * 100).toInt()}%" else if (vm.queue.isEmpty()) "+" else "Mulai",
+                style = MaterialTheme.typography.displaySmall)
+            if (vm.busy) Text("File ${vm.current} dari ${vm.queue.size}. Ketuk untuk berhenti",
+                Modifier.width(140.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
 @Composable
-private fun Spinner() {
-    val t by rememberInfiniteTransition(label = "spin").animateFloat(0f, 1f,
-        infiniteRepeatable(tween(1200, easing = LinearEasing)), label = "t")
-    val color = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.fillMaxSize().padding(6.dp)) {
-        val line = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
-        drawArc(color, t * 360f, 100f, false, style = line)
-        drawArc(color, t * 360f + 180f, 100f, false, style = line)
-        val wave = Path()
-        for (i in 0..40) {
-            val p = i / 40f
-            val px = size.width * (0.22f + 0.56f * p)
-            val py = center.y + sin((p * 2 - t) * 2 * PI).toFloat() * sin(p * PI).toFloat() * size.height * 0.14f
-            if (i == 0) wave.moveTo(px, py) else wave.lineTo(px, py)
+private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
+    val ctx = LocalContext.current
+    if (History.list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
+        Text("Hasil konversi akan tersimpan di sini")
+    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        items(History.list, key = { it.time }) { e ->
+            Column(Modifier.animateItem().fillMaxWidth()
+                .animateContentSize(spring(0.8f, 300f)).clickable { onOpen(if (open == e.time) null else e.time) }
+                .padding(vertical = 12.dp)) {
+                Text(e.name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text("Preset ${e.preset}", style = MaterialTheme.typography.labelSmall)
+                Canvas(Modifier.fillMaxWidth().height(28.dp).padding(top = 6.dp)) {
+                    val w = size.width / e.after.wave.size
+                    val top = max(e.after.wave.max(), 0.01f)
+                    e.after.wave.forEachIndexed { i, v ->
+                        val h = v / top * size.height
+                        drawRect(Glow, Offset(i * w, (size.height - h) / 2), Size(w * 0.6f, h))
+                    }
+                }
+                if (open == e.time) {
+                    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton({ Player.toggle(ctx, e.source, e.output) }) {
+                            Text(if (Player.playing == e.source) "■ Stop" else "▶ Asli")
+                        }
+                        Button({ Player.toggle(ctx, e.output, e.source) }) {
+                            Text(if (Player.playing == e.output) "■ Stop" else "▶ Hasil")
+                        }
+                        TextButton({ Player.stop(); History.delete(ctx, e) }) { Text("Hapus") }
+                    }
+                    Comparison(e.before, e.after)
+                }
+            }
         }
-        drawPath(wave, color, style = line)
     }
 }
