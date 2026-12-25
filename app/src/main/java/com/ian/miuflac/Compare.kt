@@ -1,5 +1,6 @@
 package com.ian.miuflac
 
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.Canvas
@@ -26,8 +27,9 @@ private val Yellow = Color(0xFFFFC928)
 @Composable
 fun Pill(text: String, on: Boolean, onClick: () -> Unit) {
     val bg by animateColorAsStatePill(if (on) Purple else MaterialTheme.colorScheme.surface)
+    val fg by animateColorAsStatePill(if (on) Color.White else MaterialTheme.colorScheme.onSurface)
     Text(text, Modifier.clip(CircleShape).background(bg).clickable(onClick = onClick).padding(16.dp, 8.dp),
-        color = if (on) Color.White else MaterialTheme.colorScheme.onSurface,
+        color = fg,
         style = MaterialTheme.typography.labelLarge)
 }
 
@@ -108,16 +110,26 @@ fun Comparison(before: Stats, after: Stats) {
                 val labels = if (wave) listOf("Awal", "Tengah", "Akhir") else listOf("30 Hz", "260 Hz", "2,3 kHz", "20 kHz")
                 labels.forEach { Text(it, color = grey, style = MaterialTheme.typography.labelSmall) }
             }
-            mark?.let {
-                val text = if (wave) "Puncak: %.0f%% → %.0f%%".format(avg(before.wave, it) * 100, avg(after.wave, it) * 100)
+            run {
+                val it = mark
+                val text = if (it == null) "Ketuk grafik untuk melihat detail" else if (wave) "Puncak: %.0f%% → %.0f%%".format(avg(before.wave, it) * 100, avg(after.wave, it) * 100)
                 else "Selisih di titik ini: %+.1f dB".format(avg(after.spectrum, it) - avg(before.spectrum, it) - shift)
                 Text(text, color = Color.White, style = MaterialTheme.typography.labelMedium)
             }
         }
-        if (!wave) Pill(if (matched) "Volume disamakan" else "Volume asli", matched) { matched = !matched }
+        // one animation moves the button and the metrics below it together
+        Column {
+        androidx.compose.animation.AnimatedVisibility(!wave,
+            enter = expandVertically(spring(0.9f, 300f)) + fadeIn(),
+            exit = shrinkVertically(spring(0.9f, 300f)) + fadeOut()) {
+            Box(Modifier.padding(bottom = 12.dp)) {
+                Pill(if (matched) "Volume disamakan" else "Volume asli", matched) { matched = !matched }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Metric("Loudness, LUFS", before.lufs, after.lufs, Modifier.weight(1f))
             Metric("True peak, dBTP", before.truePeak, after.truePeak, Modifier.weight(1f))
+        }
         }
     }
 }

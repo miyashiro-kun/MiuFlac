@@ -201,9 +201,9 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
             val expanded = open == e.time
             val corner by animateDpAsState(if (expanded) 32.dp else 48.dp, label = "c")
             val spin by animateFloatAsState(if (expanded) 180f else 0f, spring(0.6f, 80f), label = "spin")
-            Column(Modifier.animateItem().fillMaxWidth().clip(RoundedCornerShape(corner))
+            Column(Modifier.animateItem(placementSpec = null).fillMaxWidth().clip(RoundedCornerShape(corner))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .animateContentSize(spring(0.75f, 250f)).padding(12.dp)) {
+                .padding(12.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { onOpen(if (expanded) null else e.time) },
                     verticalAlignment = Alignment.CenterVertically) {
                     // the song's waveform wrapped into a disc
@@ -223,7 +223,10 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
                             style = MaterialTheme.typography.labelSmall)
                     }
                 }
-                if (expanded) {
+                AnimatedVisibility(expanded,
+                    enter = expandVertically(spring(0.85f, 250f)) + fadeIn(),
+                    exit = shrinkVertically(spring(0.85f, 250f)) + fadeOut()) {
+                  Column {
                     Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Pill(if (Player.playing == e.source) "■ Asli" else "▶ Asli", Player.playing == e.source) {
@@ -236,6 +239,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
                         TextButton({ Player.stop(); History.delete(ctx, e) }) { Text("Hapus") }
                     }
                     Comparison(e.before, e.after)
+                  }
                 }
             }
         }
