@@ -25,7 +25,7 @@ import kotlin.math.*
 
 private val Violet = Color(0xFF8B3DFF)
 private val Pink = Color(0xFFFF4FD8)
-private val Glow = Brush.linearGradient(listOf(Violet, Pink))
+internal val Glow = Brush.linearGradient(listOf(Violet, Pink))
 
 @Composable
 fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onStart: () -> Unit, modifier: Modifier) {
@@ -409,7 +409,7 @@ private fun Modifier.fadingEdges(scroll: ScrollState) = this
 
 /** A capsule with a gradient drop that slides to the selected value. */
 @Composable
-private fun Quality(labels: List<String>, selected: Int, unit: String, onSelect: (Int) -> Unit) {
+internal fun Quality(labels: List<String>, selected: Int, unit: String, onSelect: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().height(48.dp).clip(CircleShape)
         .background(MaterialTheme.colorScheme.surfaceVariant).padding(4.dp)) {
         val cell = maxWidth / labels.size
