@@ -44,7 +44,7 @@ val STAGES = listOf("Decode ke float 32-bit", "Atur gain", "Bersihkan sub-bass",
     "EQ subtraktif", "Pertegas transien", "Harmonik (4x oversampling)", "Normalisasi loudness",
     "Limiter -1 dBTP", "Ekspor")
 
-class Item(val uri: Uri, val name: String) {
+class Item(val uri: Uri, val name: String, val link: String? = null) { // link: where it was downloaded from
     var status by mutableStateOf("Menunggu")
     var before by mutableStateOf<Stats?>(null)
     var after by mutableStateOf<Stats?>(null)
@@ -59,6 +59,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val queue = mutableStateListOf<Item>()
+    init { queue.addAll(Store.load(app)) }
+    private fun save() = Store.save(getApplication(), queue)
     var settings by mutableStateOf(Settings.load(app)); private set
     var skipped by mutableStateOf(emptySet<Int>()); private set // stages not run with these settings
     var stage by mutableStateOf(0); private set      // index into STAGES
@@ -71,9 +73,9 @@ class Converter(app: Application) : AndroidViewModel(app) {
     private var folderMissing = false
     @Volatile private var stopRequested = false
     fun stop() { stopRequested = true }
-    fun remove(item: Item) { if (!busy) { queue.remove(item); current = 0; summary = "" } }
+    fun remove(item: Item) { if (!busy) { queue.remove(item); current = 0; summary = ""; save() } }
 
-    fun clearQueue() { if (!busy) { queue.clear(); current = 0; summary = "" } }
+    fun clearQueue() { if (!busy) { queue.clear(); current = 0; summary = ""; save() } }
 
     fun update(new: Settings) {
         settings = new
@@ -101,19 +103,20 @@ class Converter(app: Application) : AndroidViewModel(app) {
     /** True while the process must be kept alive. */
     val working get() = busy || pending > 0
 
-    private class Batch(val fetch: List<((Float) -> Unit) -> java.io.File>, val skipped: Int = 0)
+    private class Source(val link: String?, val fetch: ((Float) -> Unit) -> java.io.File)
+    private class Batch(val sources: List<Source>, val skipped: Int = 0)
 
     fun importLink(text: String) {
         val url = Importer.link(text)
         if (url == null) { if (!busy) summary = "Tidak ada link di teks itu"; return }
-        fun one(link: String): ((Float) -> Unit) -> java.io.File = { Importer.fromLink(getApplication(), link, it) }
+        fun one(link: String) = Source(Importer.key(link)) { Importer.fromLink(getApplication(), link, it) }
         download {
             if (!Importer.isPlaylist(url)) Batch(listOf(one(url)))
             else Importer.playlist(url).let { (videos, skipped) -> Batch(videos.map(::one), skipped) }
         }
     }
 
-    fun importFile(uri: Uri) = download { Batch(listOf({ p -> Importer.fromUri(getApplication(), uri, p) })) }
+    fun importFile(uri: Uri) = download { Batch(listOf(Source(null) { p -> Importer.fromUri(getApplication(), uri, p) })) }
 
     private fun download(prepare: () -> Batch) {
         pending++
@@ -134,18 +137,25 @@ class Converter(app: Application) : AndroidViewModel(app) {
                         Importer.prune(getApplication(), keep)
                         prepare()
                     }
-                    val total = batch.fetch.size
+                    val total = batch.sources.size
+                    var had = 0
                     var skipped = batch.skipped
                     var errors = 0
                     var streak = 0
                     var reason = ""
-                    for ((i, fetch) in batch.fetch.withIndex()) {
+                    for ((i, source) in batch.sources.withIndex()) {
+                        val link = source.link
+                        if (link != null && (queue.any { it.link == link } ||
+                                Store.result(getApplication(), link, settings) != null)) {
+                            had++
+                            continue
+                        }
                         val label = if (total > 1) "Mengunduh ${i + 1}/$total" else "Mengunduh"
                         importing = "$label…"
                         try {
                             var last = -1
                             val file = withContext(Dispatchers.IO) {
-                                fetch { f ->
+                                source.fetch { f ->
                                     ensureActive() // lets "cancel" stop a running download
                                     val percent = (f * 100).toInt()
                                     if (f >= 0 && percent != last) { last = percent; importing = "$label: $percent%" }
@@ -156,7 +166,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
                                 if (ok == 0) { queue.removeAll { it.status == "Selesai" }; current = 0; failed = false }
                                 summary = ""
                             }
-                            queue.add(Item(Uri.fromFile(file), file.name))
+                            queue.add(Item(Uri.fromFile(file), file.name, link))
+                            save()
                             ok++; streak = 0
                         } catch (e: CancellationException) {
                             throw e
@@ -175,7 +186,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
                             errors++; reason = e.message.orEmpty()
                         }
                     }
-                    if (total != 1 || skipped > 0) tell("$ok diunduh" +
+                    if (total != 1 || skipped > 0 || had > 0) tell("$ok diunduh" +
+                        (if (had > 0) ", $had sudah pernah diunduh dilewati" else "") +
                         (if (skipped > 0) ", $skipped private/member/tidak tersedia dilewati" else "") +
                         (if (errors > 0) ", $errors gagal: $reason" else ""))
                 } catch (e: CancellationException) {
@@ -202,8 +214,14 @@ class Converter(app: Application) : AndroidViewModel(app) {
             getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use {
                 if (it.moveToFirst()) name = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
             }
+            // the permission must outlive the app, or a restored list cannot be read
+            runCatching {
+                getApplication<Application>().contentResolver.takePersistableUriPermission(
+                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
             queue.add(Item(uri, name))
         }
+        save()
     }
 
     fun convertAll() {
@@ -221,6 +239,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
         val redo = queue.all { it.status == "Selesai" }
         queue.filter { redo || it.status != "Selesai" }
             .forEach { it.status = "Menunggu"; it.before = null; it.after = null; it.output = null }
+        save()
         Player.stop()
         getApplication<Application>().startForegroundService(
             Intent(getApplication(), ConvertService::class.java))
@@ -241,8 +260,16 @@ class Converter(app: Application) : AndroidViewModel(app) {
                 } ?: break
                 current = ++i
                 if (item.status == "Selesai") { ok++; continue }
-                item.status = "Dikerjakan"
-                if (convert(item, tree, options)) ok++
+                // converted before with the same format and preset: keep that result
+                val earlier = if (redo) null
+                    else Store.result(getApplication(), item.link ?: item.uri.toString(), options)
+                if (earlier != null) {
+                    item.output = earlier; item.status = "Selesai"; ok++
+                } else {
+                    item.status = "Dikerjakan"
+                    if (convert(item, tree, options)) ok++
+                }
+                withContext(Dispatchers.Main) { save() }
             }
         }
     }
@@ -296,6 +323,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
             History.add(getApplication(), Entry(System.currentTimeMillis(), item.name, item.uri, target!!,
                 "${options.preset.label}, ${format.label}", item.before!!, item.after!!))
             item.status = "Selesai"
+            Store.finished(getApplication(), item.link ?: item.uri.toString(), options, target!!)
             true
         } catch (e: Throwable) {
             target?.let { Output.delete(getApplication(), it) }
