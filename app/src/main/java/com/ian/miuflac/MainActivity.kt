@@ -60,6 +60,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
     var failed by mutableStateOf(false); private set
     var summary by mutableStateOf(""); private set
 
+    private var folderMissing = false
     @Volatile private var stopRequested = false
     fun stop() { stopRequested = true }
     fun remove(item: Item) { if (!busy) { queue.remove(item); current = 0; summary = "" } }
@@ -96,10 +97,12 @@ class Converter(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun convertAll(tree: Uri) {
+    fun convertAll() {
         if (busy || queue.isEmpty()) return
         busy = true; summary = ""; stopRequested = false; current = 0; stage = 0
         val options = settings
+        val tree = options.folder
+        folderMissing = false
         skipped = when {
             options.preset == Preset.ORIGINAL -> (1..8).toSet()
             options.loudness == Loudness.OFF -> setOf(7)
@@ -116,7 +119,8 @@ class Converter(app: Application) : AndroidViewModel(app) {
                 current = i + 1; item.status = "Dikerjakan"
                 if (convert(item, tree, options)) ok++
             }
-            summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil"
+            summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil" +
+                (if (folderMissing) ". Folder pilihan tidak ada, disimpan di ${Output.DEFAULT}" else "")
             busy = false
         }
     }
@@ -128,7 +132,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
         if (s != stage || f < 0 || f >= 1f || abs(f - fraction) >= 0.01f) { stage = s; fraction = f }
     }
 
-    private fun convert(item: Item, tree: Uri, options: Settings): Boolean {
+    private fun convert(item: Item, tree: Uri?, options: Settings): Boolean {
         val resolver = getApplication<Application>().contentResolver
         var target: Uri? = null
         failed = false
@@ -146,9 +150,9 @@ class Converter(app: Application) : AndroidViewModel(app) {
             item.after = Analysis.of(audio)
             report(9, 0f)
             val tags = if (options.copyTags) readTags(getApplication(), item.uri) else null
-            val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            target = DocumentsContract.createDocument(resolver, dir, "audio/flac",
-                item.name.substringBeforeLast('.') + ".flac") ?: error("Tidak bisa membuat file")
+            val folder = tree?.takeIf { Output.usable(getApplication(), it) }
+            if (tree != null && folder == null) folderMissing = true
+            target = Output.create(getApplication(), folder, item.name.substringBeforeLast('.') + ".flac")
             resolver.openOutputStream(target!!, "wt")!!.buffered().use { out ->
                 Flac.write(audio, out, tags) { report(9, it) }
             }
@@ -159,7 +163,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
             item.status = "Selesai"
             true
         } catch (e: Throwable) {
-            target?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            target?.let { Output.delete(getApplication(), it) }
             item.after = null
             item.status = if (e is CancellationException) "Dibatalkan" else "Gagal: ${e.message}"
             failed = e !is CancellationException
@@ -212,13 +216,10 @@ fun Screen(vm: Converter) {
     val notify = rememberLauncherForActivityResult(RequestPermission()) {}
     val open = rememberLauncherForActivityResult(OpenMultipleDocuments()) { vm.pick(it) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
-    var convertAfterPick by rememberSaveable { mutableStateOf(false) }
     val folder = rememberLauncherForActivityResult(OpenDocumentTree()) {
-        if (it != null) {
-            vm.setFolder(it)
-            if (convertAfterPick) vm.convertAll(it)
-        }
+        if (it != null) vm.setFolder(it)
     }
+    val storage = rememberLauncherForActivityResult(RequestPermission()) { granted -> if (granted) vm.convertAll() }
     BackHandler(showSettings) { showSettings = false }
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
@@ -227,7 +228,7 @@ fun Screen(vm: Converter) {
         if (inSettings) Column(Modifier.padding(pad)) {
             TextButton(onClick = { showSettings = false }) { Text("‹ Kembali") }
             SettingsContent(vm.settings, vm.folderName(), vm::update,
-                onPickFolder = { convertAfterPick = false; folder.launch(null) }, modifier = Modifier)
+                onPickFolder = { folder.launch(null) }, modifier = Modifier)
         }
         else ConvertScreen(vm,
             onAdd = { open.launch(arrayOf("audio/*")) },
@@ -236,11 +237,11 @@ fun Screen(vm: Converter) {
                 if (Build.VERSION.SDK_INT >= 33 &&
                     ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                     notify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                val saved = vm.settings.folder
-                // ask again if the saved permission was revoked
-                if (saved != null && ctx.contentResolver.persistedUriPermissions.any { it.uri == saved && it.isWritePermission })
-                    vm.convertAll(saved)
-                else { convertAfterPick = true; folder.launch(null) }
+                // Android 9 and older need storage permission for the default folder
+                if (Build.VERSION.SDK_INT < 29 &&
+                    ctx.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
+                    storage.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                else vm.convertAll()
             },
             modifier = Modifier.padding(pad))
         }

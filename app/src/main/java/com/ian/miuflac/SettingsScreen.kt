@@ -37,10 +37,10 @@ fun SettingsContent(
         RestoreOption()
 
         Title("Folder tujuan")
-        Text(folderName ?: "Belum dipilih (ditanya saat konversi)")
+        Text(folderName ?: "${Output.DEFAULT} (bawaan)")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = onPickFolder) { Text("Pilih folder") }
-            if (settings.folder != null) TextButton(onClick = { onChange(settings.copy(folder = null)) }) { Text("Hapus") }
+            if (settings.folder != null) TextButton(onClick = { onChange(settings.copy(folder = null)) }) { Text("Pakai bawaan") }
         }
 
         Title("Tag")
