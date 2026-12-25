@@ -72,7 +72,13 @@ object Importer {
     }
 
     fun fromLink(ctx: Context, url: String, progress: (Float) -> Unit): File =
-        if (isYouTube(url)) youtube(ctx, url, progress) else direct(ctx, url, progress)
+        if (!isYouTube(url)) direct(ctx, url, progress)
+        else try {
+            youtube(ctx, url, progress)
+        } catch (e: IllegalStateException) {
+            if (e.message?.contains("HTTP 403") != true) throw e
+            youtube(ctx, url, progress) // the stream address may be refused once; ask for a new one
+        }
 
     fun fromUri(ctx: Context, uri: Uri, progress: (Float) -> Unit): File {
         // only content:, so another app cannot point us at our own private files
