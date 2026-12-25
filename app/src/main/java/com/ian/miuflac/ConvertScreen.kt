@@ -144,7 +144,9 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                             Text("${vm.queue.size} file", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                             TextButton(vm::clearQueue, enabled = !vm.busy) { Text("Bersihkan") }
                         }
-                        vm.queue.forEach { item -> key(item.uri) { QueueRow(vm, item, onDone) } }
+                        vm.queue.forEach { item -> key(item.uri) {
+                            Swipeable(!vm.busy, CircleShape, { vm.remove(item) }) { QueueRow(vm, item, onDone) }
+                        } }
                     }
                 }
             }
@@ -160,7 +162,8 @@ private fun QueueRow(vm: Converter, item: Item, onDone: (Item) -> Unit) {
     val active = vm.busy && vm.queue.getOrNull(vm.current - 1) === item
     val a by animateFloatAsState(if (active || !vm.busy) 1f else 0.45f, label = "a")
     val glow by animateFloatAsState(if (active) 0.3f else 0f, tween(500), label = "g")
-    Row(Modifier.fillMaxWidth().clip(CircleShape).background(Violet.copy(alpha = glow))
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        .background(Violet.copy(alpha = glow))
         .clickable(enabled = item.status == "Selesai") { onDone(item) }.alpha(a).padding(18.dp, 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -236,7 +239,12 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
             val expanded = open == e.time
             val corner by animateDpAsState(if (expanded) 32.dp else 48.dp, label = "c")
             val spin by animateFloatAsState(if (expanded) 180f else 0f, spring(0.6f, 80f), label = "spin")
-            Column(Modifier.animateItem(placementSpec = null).fillMaxWidth().clip(RoundedCornerShape(corner))
+            // no swiping while open: the seek bar and graphs need horizontal drags
+            Swipeable(!expanded, RoundedCornerShape(corner), {
+                if (Player.playing == e.source || Player.playing == e.output) Player.stop()
+                History.delete(ctx, e)
+            }, Modifier.animateItem(placementSpec = null)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(corner))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(12.dp)) {
                 Row(Modifier.fillMaxWidth().clickable { onOpen(if (expanded) null else e.time) },
@@ -278,6 +286,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
                   }
                 }
             }
+            }
         }
     }
     if (ask) AlertDialog(
@@ -286,6 +295,28 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
         text = { Text("Data perbandingan dihapus. File hasil konversi tetap ada.") },
         confirmButton = { TextButton({ Player.stop(); History.clear(ctx); ask = false }) { Text("Bersihkan") } },
         dismissButton = { TextButton({ ask = false }) { Text("Batal") } })
+}
+
+/** Swipe either way to remove. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Swipeable(enabled: Boolean, shape: Shape, onDismiss: () -> Unit, modifier: Modifier = Modifier,
+                      content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState()
+    val dismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(state.currentValue) {
+        if (state.currentValue != SwipeToDismissBoxValue.Settled) dismiss()
+    }
+    SwipeToDismissBox(state, modifier = modifier,
+        enableDismissFromStartToEnd = enabled, enableDismissFromEndToStart = enabled,
+        backgroundContent = {
+            val side = state.dismissDirection
+            if (side != SwipeToDismissBoxValue.Settled) Box(
+                Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 24.dp),
+                if (side == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
+            ) { Text("Hapus", color = MaterialTheme.colorScheme.onErrorContainer) }
+        }) { content() }
 }
 
 @Composable
