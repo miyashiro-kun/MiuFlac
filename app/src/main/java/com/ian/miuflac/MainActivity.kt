@@ -183,7 +183,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
     fun pick(uris: List<Uri>) {
         if (uris.isEmpty()) return
         queue.removeAll { it.status == "Selesai" }; summary = ""; current = 0; failed = false
-        for (uri in uris.filter { u -> queue.none { it.uri == u } }) {
+        for (uri in uris.distinct().filter { u -> queue.none { it.uri == u } }) {
             var name = "audio"
             getApplication<Application>().contentResolver.query(uri, null, null, null, null)?.use {
                 if (it.moveToFirst()) name = it.getString(it.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME))
