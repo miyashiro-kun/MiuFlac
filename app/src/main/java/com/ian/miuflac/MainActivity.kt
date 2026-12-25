@@ -136,6 +136,12 @@ class Converter(app: Application) : AndroidViewModel(app) {
             report(0, 0f)
             val audio = Decoder.decode(getApplication(), item.uri) { report(0, it) }
             item.before = Analysis.of(audio)
+            // the Asli preset skips all processing, restoration included
+            if (options.preset != Preset.ORIGINAL && audio.rate == Restore.RATE && Restore.enabled(getApplication())) {
+                item.status = "Restorasi AI"
+                Restore.process(getApplication(), audio) { report(0, it) }
+                item.status = "Dikerjakan"
+            }
             Dsp.process(audio, options.preset.amount, options.loudness.lufs) { s, f -> report(s, f) }
             item.after = Analysis.of(audio)
             report(9, 0f)
