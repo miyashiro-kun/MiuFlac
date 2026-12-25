@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(miuflac C)
+add_library(miuflac SHARED mp3.c)
+target_compile_options(miuflac PRIVATE -O3)
+target_link_options(miuflac PRIVATE "-Wl,-z,max-page-size=16384")
+target_link_libraries(miuflac m)
