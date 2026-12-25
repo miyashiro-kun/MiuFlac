@@ -28,7 +28,7 @@ object Flac {
         return c
     }
 
-    fun write(audio: Audio, os: OutputStream) {
+    fun write(audio: Audio, os: OutputStream, progress: (Float) -> Unit = {}) {
         val ch = audio.ch
         val total = ch[0].size
         val head = Bits()
@@ -44,6 +44,7 @@ object Flac {
         var start = 0; var frame = 0
         while (start < total) {
             val len = min(BLOCK, total - start)
+            progress(start.toFloat() / total)
             val w = Bits()
             w.put(0xFFF8, 16); w.put(7, 4); w.put(0, 4)
             w.put(ch.size - 1L, 4); w.put(6, 3); w.put(0, 1)

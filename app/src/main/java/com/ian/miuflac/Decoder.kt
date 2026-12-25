@@ -11,7 +11,8 @@ object Decoder {
     init { System.loadLibrary("miuflac") }
     private external fun decodeMp3(data: ByteArray, info: IntArray): FloatArray?
 
-    fun decode(ctx: Context, uri: Uri): Audio {
+    /** [progress] gets 0..1, or -1 when the decoder cannot report it. */
+    fun decode(ctx: Context, uri: Uri, progress: (Float) -> Unit): Audio {
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(ctx, uri, null)
@@ -21,17 +22,19 @@ object Decoder {
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
             if (mime == "audio/mpeg") {
+                progress(-1f)
                 val info = IntArray(2)
                 val bytes = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
                 val pcm = decodeMp3(bytes, info) ?: error("MP3 decode failed")
                 return split(listOf(pcm), info[0], info[1])
             }
             extractor.selectTrack(track)
-            return mediaCodec(extractor, format, mime)
+            return mediaCodec(extractor, format, mime, progress)
         } finally { extractor.release() }
     }
 
-    private fun mediaCodec(ex: MediaExtractor, format: MediaFormat, mime: String): Audio {
+    private fun mediaCodec(ex: MediaExtractor, format: MediaFormat, mime: String, progress: (Float) -> Unit): Audio {
+        val duration = if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L
         format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_FLOAT)
         val codec = MediaCodec.createDecoderByType(mime)
         val chunks = ArrayList<FloatArray>()
@@ -66,6 +69,7 @@ object Decoder {
                     else -> error("Unsupported PCM encoding $enc")
                 }
                 codec.releaseOutputBuffer(o, false)
+                progress(if (duration > 0) (info.presentationTimeUs.toFloat() / duration).coerceIn(0f, 1f) else -1f)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
         } finally { codec.release() }
