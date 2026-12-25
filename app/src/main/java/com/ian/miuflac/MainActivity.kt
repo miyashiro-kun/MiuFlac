@@ -31,7 +31,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.ensureActive
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
@@ -143,10 +142,11 @@ class Converter(app: Application) : AndroidViewModel(app) {
                                     if (f >= 0 && percent != last) { last = percent; importing = "$label: $percent%" }
                                 }
                             }
-                            // the conversion loop iterates the queue, so wait before changing it
-                            while (busy) delay(500)
-                            if (ok == 0) { queue.removeAll { it.status == "Selesai" }; current = 0; failed = false }
-                            summary = ""
+                            // while converting, only append: the running loop picks it up
+                            if (!busy) {
+                                if (ok == 0) { queue.removeAll { it.status == "Selesai" }; current = 0; failed = false }
+                                summary = ""
+                            }
                             queue.add(Item(Uri.fromFile(file), file.name))
                             ok++; streak = 0
                         } catch (e: CancellationException) {
@@ -161,19 +161,23 @@ class Converter(app: Application) : AndroidViewModel(app) {
                             errors++; reason = e.message.orEmpty()
                         }
                     }
-                    while (busy) delay(500)
-                    if (total != 1 || skipped > 0) summary = "$ok diunduh" +
+                    if (total != 1 || skipped > 0) tell("$ok diunduh" +
                         (if (skipped > 0) ", $skipped private/member/tidak tersedia dilewati" else "") +
-                        (if (errors > 0) ", $errors gagal: $reason" else "")
+                        (if (errors > 0) ", $errors gagal: $reason" else ""))
                 } catch (e: CancellationException) {
                     if (!busy) summary = "Unduhan dibatalkan. $ok tersimpan di antrean"
                     throw e
                 } catch (e: Throwable) {
-                    while (busy) delay(500)
-                    summary = (if (ok > 0) "$ok diunduh, lalu berhenti: " else "Gagal mengunduh: ") + e.message
+                    tell((if (ok > 0) "$ok diunduh, lalu berhenti: " else "Gagal mengunduh: ") + e.message)
                 } finally { importing = null }
             }
         }
+    }
+
+    /** The status line shows conversion stages while busy, so use a toast then. */
+    private fun tell(text: String) {
+        if (busy) android.widget.Toast.makeText(getApplication<Application>(), text, android.widget.Toast.LENGTH_LONG).show()
+        else summary = text
     }
 
     fun pick(uris: List<Uri>) {
@@ -208,16 +212,24 @@ class Converter(app: Application) : AndroidViewModel(app) {
             Intent(getApplication(), ConvertService::class.java))
         scope.launch {
             var ok = 0
-            for ((i, item) in queue.withIndex()) {
-                if (stopRequested) break
-                current = i + 1
+            var i = 0
+            // the queue can grow while converting, so walk it by index
+            while (true) {
+                // checked on the main thread, where items are added, so a late one is not missed
+                val item = withContext(Dispatchers.Main) {
+                    queue.getOrNull(i)?.takeUnless { stopRequested }.also {
+                        if (it == null) {
+                            summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil" +
+                                (if (folderMissing) ". Folder pilihan tidak ada, disimpan di ${Output.DEFAULT}" else "")
+                            busy = false
+                        }
+                    }
+                } ?: break
+                current = ++i
                 if (item.status == "Selesai") { ok++; continue }
                 item.status = "Dikerjakan"
                 if (convert(item, tree, options)) ok++
             }
-            summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil" +
-                (if (folderMissing) ". Folder pilihan tidak ada, disimpan di ${Output.DEFAULT}" else "")
-            busy = false
         }
     }
 
@@ -327,9 +339,15 @@ class MainActivity : ComponentActivity() {
             val violet = androidx.compose.ui.graphics.Color(0xFF8B3DFF)
             fun c(v: Long) = androidx.compose.ui.graphics.Color(v)
             val colors = if (dark) darkColorScheme(primary = violet, onPrimary = c(0xFFFFFFFF),
-                background = c(0xFF140F1F), surface = c(0xFF140F1F), surfaceVariant = c(0xFF2A2040))
+                background = c(0xFF140F1F), surface = c(0xFF140F1F), surfaceVariant = c(0xFF2A2040),
+                surfaceContainerLowest = c(0xFF100C19), surfaceContainerLow = c(0xFF1A1428),
+                surfaceContainer = c(0xFF1E172E), surfaceContainerHigh = c(0xFF241C37),
+                surfaceContainerHighest = c(0xFF2A2040))
             else lightColorScheme(primary = violet, background = c(0xFFF8F4FF), surface = c(0xFFF8F4FF),
-                surfaceVariant = c(0xFFE9DFFA))
+                surfaceVariant = c(0xFFE9DFFA),
+                surfaceContainerLowest = c(0xFFFFFFFF), surfaceContainerLow = c(0xFFF4EEFF),
+                surfaceContainer = c(0xFFF1EAFD), surfaceContainerHigh = c(0xFFEDE4FC),
+                surfaceContainerHighest = c(0xFFE9DFFA))
             MaterialTheme(colorScheme = colors) {
                 // no ripple anywhere in the app
                 @OptIn(ExperimentalMaterial3Api::class)
