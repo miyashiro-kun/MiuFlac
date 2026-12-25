@@ -110,8 +110,12 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
         val top by animateDpAsState(
             if (vm.queue.isEmpty()) ((maxHeight - 260.dp) / 2).coerceAtLeast(0.dp) else 28.dp,
             spring(0.75f, 140f), label = "top")
-        LazyColumn(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally,
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+        val list = rememberLazyListState()
+        // index of the first file row: orb, status, optional download button, then the count
+        val first = if (vm.importing != null) 4 else 3
+        LazyColumn(Modifier.fillMaxSize().overscan(), list, horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = Overscan, bottom = 24.dp + Overscan)) {
             item {
                 Spacer(Modifier.height(top))
                 Orb(vm) { if (vm.busy) onStop() else if (vm.queue.isEmpty()) onAdd() else onStart() }
@@ -137,17 +141,16 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
             if (vm.importing != null) item {
                 TextButton(vm::cancelDownloads) { Text("${vm.importing.orEmpty()}  •  Batalkan") }
             }
-            if (vm.queue.isNotEmpty()) item {
-                Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f)), shape = RoundedCornerShape(36.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${vm.queue.size} file", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            TextButton(vm::clearQueue, enabled = !vm.busy) { Text("Bersihkan") }
-                        }
-                        vm.queue.forEach { item -> key(item.uri) {
-                            Swipeable(!vm.busy, CircleShape, { vm.remove(item) }) { QueueRow(vm, item, onDone) }
-                        } }
+            if (vm.queue.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${vm.queue.size} file", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        TextButton(vm::clearQueue, enabled = !vm.busy) { Text("Bersihkan") }
+                    }
+                }
+                items(vm.queue, key = { it.uri }) { item ->
+                    Stacked(list, item.uri, first, 8.dp, CircleShape, Modifier.animateItem(placementSpec = null)) { front ->
+                        Swipeable(front && !vm.busy, CircleShape, { vm.remove(item) }) { QueueRow(vm, item, onDone) }
                     }
                 }
             }
@@ -226,9 +229,11 @@ private fun Orb(vm: Converter, onClick: () -> Unit) {
 private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
     val ctx = LocalContext.current
     var ask by remember { mutableStateOf(false) }
+    val list = rememberLazyListState()
     if (History.list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
         Text("Hasil konversi akan tersimpan di sini")
-    } else LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp, 8.dp, 20.dp, 24.dp),
+    } else LazyColumn(Modifier.fillMaxSize().overscan(), list,
+        contentPadding = PaddingValues(20.dp, 8.dp + Overscan, 20.dp, 24.dp + Overscan),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -241,10 +246,12 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
             val corner by animateDpAsState(if (expanded) 32.dp else 48.dp, label = "c")
             val spin by animateFloatAsState(if (expanded) 180f else 0f, spring(0.6f, 80f), label = "spin")
             // no swiping while open: the seek bar and graphs need horizontal drags
-            Swipeable(!expanded, RoundedCornerShape(corner), {
+            Stacked(list, e.time, 1, 12.dp, RoundedCornerShape(corner),
+                Modifier.animateItem(placementSpec = null)) { front ->
+            Swipeable(front && !expanded, RoundedCornerShape(corner), {
                 if (Player.playing == e.source || Player.playing == e.output) Player.stop()
                 History.delete(ctx, e)
-            }, Modifier.animateItem(placementSpec = null)) {
+            }) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(corner))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .padding(12.dp)) {
@@ -288,6 +295,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
                 }
             }
             }
+            }
         }
     }
     if (ask) AlertDialog(
@@ -296,28 +304,6 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
         text = { Text("Data perbandingan dihapus. File hasil konversi tetap ada.") },
         confirmButton = { TextButton({ Player.stop(); History.clear(ctx); ask = false }) { Text("Bersihkan") } },
         dismissButton = { TextButton({ ask = false }) { Text("Batal") } })
-}
-
-/** Swipe either way to remove. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun Swipeable(enabled: Boolean, shape: Shape, onDismiss: () -> Unit, modifier: Modifier = Modifier,
-                      content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState()
-    val dismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue != SwipeToDismissBoxValue.Settled) dismiss()
-    }
-    SwipeToDismissBox(state, modifier = modifier,
-        enableDismissFromStartToEnd = enabled, enableDismissFromEndToStart = enabled,
-        backgroundContent = {
-            val side = state.dismissDirection
-            if (side != SwipeToDismissBoxValue.Settled) Box(
-                Modifier.fillMaxSize().clip(shape).background(MaterialTheme.colorScheme.errorContainer)
-                    .padding(horizontal = 24.dp),
-                if (side == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd
-            ) { Text("Hapus", color = MaterialTheme.colorScheme.onErrorContainer) }
-        }) { content() }
 }
 
 @Composable
