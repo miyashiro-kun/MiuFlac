@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
@@ -31,11 +32,19 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
     var tab by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<Long?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var link by rememberSaveable { mutableStateOf<String?>(null) } // null = dialog closed
     Column(modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Tabs(tab) { tab = it }
             Spacer(Modifier.weight(1f))
-            TextButton(onAdd, enabled = !vm.busy) { Text("+ File") }
+            Box {
+                TextButton({ menu = true }, enabled = !vm.busy) { Text("+ Tambah") }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Pilih file") }, { menu = false; onAdd() })
+                    DropdownMenuItem({ Text("Tempel link") }, { menu = false; link = "" })
+                }
+            }
             IconButton(onSettings, enabled = !vm.busy) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
         AnimatedContent(tab, Modifier.weight(1f), label = "page", transitionSpec = {
@@ -46,6 +55,22 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
                 History.list.find { it.output == item.output }?.let { open = it.time; tab = 1 }
             } else Past(open) { open = it }
         }
+    }
+    // a long playlist would stall if the phone went to sleep
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(vm.importing != null) {
+        view.keepScreenOn = vm.importing != null
+        onDispose { view.keepScreenOn = false }
+    }
+    link?.let { text ->
+        AlertDialog(
+            onDismissRequest = { link = null },
+            title = { Text("Tempel link") },
+            text = { OutlinedTextField(text, { link = it }, singleLine = true,
+                label = { Text("Link audio atau YouTube") }) },
+            confirmButton = { TextButton({ vm.importLink(text); link = null },
+                enabled = text.isNotBlank()) { Text("Unduh") } },
+            dismissButton = { TextButton({ link = null }) { Text("Batal") } })
     }
     if (confirm && vm.busy) AlertDialog(
         onDismissRequest = { confirm = false },
@@ -94,6 +119,7 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
             item {
                 val label = when {
                     vm.busy -> STAGES[vm.stage.coerceAtMost(STAGES.lastIndex)]
+                    vm.importing != null -> vm.importing!!
                     vm.summary.isNotEmpty() -> vm.summary
                     vm.queue.isEmpty() -> "Tambahkan lagu untuk mulai"
                     else -> "${vm.queue.size} file siap, preset ${vm.settings.preset.label}"
@@ -107,6 +133,9 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                         Text(it, Modifier.padding(20.dp, 10.dp), textAlign = TextAlign.Center)
                     }
                 }
+            }
+            if (vm.importing != null) item {
+                TextButton(vm::cancelDownloads) { Text("Batalkan unduhan") }
             }
             if (vm.queue.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f))) {

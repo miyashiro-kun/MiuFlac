@@ -31,6 +31,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.ensureActive
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 val STAGES = listOf("Decode ke float 32-bit", "Atur gain", "Bersihkan sub-bass", "Perbaikan Mid/Side",
     "EQ subtraktif", "Pertegas transien", "Harmonik (4x oversampling)", "Normalisasi loudness",
@@ -83,6 +92,88 @@ class Converter(app: Application) : AndroidViewModel(app) {
 
     fun folderName(): String? = settings.folder?.let {
         DocumentsContract.getTreeDocumentId(it).substringAfter(':').ifEmpty { "Penyimpanan utama" }
+    }
+
+    var importing by mutableStateOf<String?>(null); private set
+    private val importLock = Mutex()
+    private val downloads = SupervisorJob()
+    fun cancelDownloads() { downloads.cancelChildren() }
+
+    private class Batch(val fetch: List<((Float) -> Unit) -> java.io.File>, val skipped: Int = 0)
+
+    fun importLink(text: String) {
+        val url = Importer.link(text)
+        if (url == null) { if (!busy) summary = "Tidak ada link di teks itu"; return }
+        fun one(link: String): ((Float) -> Unit) -> java.io.File = { Importer.fromLink(getApplication(), link, it) }
+        download {
+            if (!Importer.isPlaylist(url)) Batch(listOf(one(url)))
+            else Importer.playlist(url).let { (videos, skipped) -> Batch(videos.map(::one), skipped) }
+        }
+    }
+
+    fun importFile(uri: Uri) = download { Batch(listOf({ p -> Importer.fromUri(getApplication(), uri, p) })) }
+
+    private fun download(prepare: () -> Batch) {
+        scope.launch(Dispatchers.Main + downloads) {
+            importLock.withLock { // one at a time, so pruning never hits a running download
+                if (!busy) summary = ""
+                importing = "Menyiapkan unduhan…"
+                var ok = 0
+                try {
+                    History.load(getApplication())
+                    val keep = (queue.map { it.uri } + History.list.map { it.source }).toSet()
+                    val batch = withContext(Dispatchers.IO) {
+                        Importer.prune(getApplication(), keep)
+                        prepare()
+                    }
+                    val total = batch.fetch.size
+                    var skipped = batch.skipped
+                    var errors = 0
+                    var streak = 0
+                    var reason = ""
+                    for ((i, fetch) in batch.fetch.withIndex()) {
+                        val label = if (total > 1) "Mengunduh ${i + 1}/$total" else "Mengunduh"
+                        importing = "$label…"
+                        try {
+                            var last = -1
+                            val file = withContext(Dispatchers.IO) {
+                                fetch { f ->
+                                    ensureActive() // lets "cancel" stop a running download
+                                    val percent = (f * 100).toInt()
+                                    if (f >= 0 && percent != last) { last = percent; importing = "$label: $percent%" }
+                                }
+                            }
+                            // the conversion loop iterates the queue, so wait before changing it
+                            while (busy) delay(500)
+                            if (ok == 0) { queue.removeAll { it.status == "Selesai" }; current = 0; failed = false }
+                            summary = ""
+                            queue.add(Item(Uri.fromFile(file), file.name))
+                            ok++; streak = 0
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: ContentNotAvailableException) {
+                            if (total == 1) throw e
+                            skipped++ // private, members only, paid, deleted or blocked
+                        } catch (e: Exception) {
+                            // being blocked by YouTube would fail every remaining video too
+                            if (total == 1 || e is ReCaptchaException || e is SignInConfirmNotBotException ||
+                                ++streak >= 3) throw e
+                            errors++; reason = e.message.orEmpty()
+                        }
+                    }
+                    while (busy) delay(500)
+                    if (total != 1 || skipped > 0) summary = "$ok diunduh" +
+                        (if (skipped > 0) ", $skipped private/member/tidak tersedia dilewati" else "") +
+                        (if (errors > 0) ", $errors gagal: $reason" else "")
+                } catch (e: CancellationException) {
+                    if (!busy) summary = "Unduhan dibatalkan. $ok tersimpan di antrean"
+                    throw e
+                } catch (e: Throwable) {
+                    while (busy) delay(500)
+                    summary = (if (ok > 0) "$ok diunduh, lalu berhenti: " else "Gagal mengunduh: ") + e.message
+                } finally { importing = null }
+            }
+        }
     }
 
     fun pick(uris: List<Uri>) {
@@ -196,8 +287,26 @@ class MainActivity : ComponentActivity() {
         if (!isChangingConfigurations) Player.stop()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+    }
+
+    /** Handles "Share" from other apps. */
+    private fun receive(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        // reopening from recents must not download again
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        val vm = Converter.get(application)
+        @Suppress("DEPRECATION")
+        val stream = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        if (stream != null) vm.importFile(stream)
+        else intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { vm.importLink(it.toString()) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receive(intent)
         // free the space used by the model of older versions
         java.io.File(filesDir, "apollo.onnx").delete()
         setContent {
