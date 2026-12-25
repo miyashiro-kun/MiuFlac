@@ -97,6 +97,9 @@ class Converter(app: Application) : AndroidViewModel(app) {
     private val importLock = Mutex()
     private val downloads = SupervisorJob()
     fun cancelDownloads() { downloads.cancelChildren() }
+    private var pending by mutableStateOf(0) // downloads running or waiting their turn
+    /** True while the process must be kept alive. */
+    val working get() = busy || pending > 0
 
     private class Batch(val fetch: List<((Float) -> Unit) -> java.io.File>, val skipped: Int = 0)
 
@@ -113,6 +116,12 @@ class Converter(app: Application) : AndroidViewModel(app) {
     fun importFile(uri: Uri) = download { Batch(listOf({ p -> Importer.fromUri(getApplication(), uri, p) })) }
 
     private fun download(prepare: () -> Batch) {
+        pending++
+        // without a foreground service the phone kills the app as soon as it is left
+        runCatching {
+            getApplication<Application>().startForegroundService(
+                Intent(getApplication(), ConvertService::class.java))
+        }
         scope.launch(Dispatchers.Main + downloads) {
             importLock.withLock { // one at a time, so pruning never hits a running download
                 if (!busy) summary = ""
@@ -176,7 +185,7 @@ class Converter(app: Application) : AndroidViewModel(app) {
                     tell((if (ok > 0) "$ok diunduh, lalu berhenti: " else "Gagal mengunduh: ") + e.message)
                 } finally { importing = null }
             }
-        }
+        }.invokeOnCompletion { pending-- }
     }
 
     /** The status line shows conversion stages while busy, so use a toast then. */
@@ -362,6 +371,18 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Asks once to be left out of battery optimization, so long jobs are not stopped. */
+private fun askUnrestricted(ctx: android.content.Context) {
+    val power = ctx.getSystemService(android.os.PowerManager::class.java)
+    val prefs = ctx.getSharedPreferences("battery", android.content.Context.MODE_PRIVATE)
+    if (power.isIgnoringBatteryOptimizations(ctx.packageName) || prefs.getBoolean("asked", false)) return
+    prefs.edit().putBoolean("asked", true).apply()
+    runCatching {
+        ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            Uri.parse("package:${ctx.packageName}")))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Screen(vm: Converter) {
@@ -373,6 +394,8 @@ fun Screen(vm: Converter) {
     }
     val storage = rememberLauncherForActivityResult(RequestPermission()) { granted -> if (granted) vm.convertAll() }
     BackHandler(showSettings) { showSettings = false }
+    val context = LocalContext.current
+    LaunchedEffect(vm.working) { if (vm.working) askUnrestricted(context) }
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     Scaffold { pad ->
