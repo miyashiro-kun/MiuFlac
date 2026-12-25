@@ -21,16 +21,16 @@ object Output {
                 ?.use { it.moveToFirst() } == true
     }.getOrDefault(false)
 
-    fun create(ctx: Context, tree: Uri?, name: String): Uri {
+    fun create(ctx: Context, tree: Uri?, name: String, mime: String): Uri {
         val resolver = ctx.contentResolver
         val uri = if (tree != null) {
             val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            DocumentsContract.createDocument(resolver, dir, "audio/flac", name)
+            DocumentsContract.createDocument(resolver, dir, mime, name)
         } else if (Build.VERSION.SDK_INT >= 29) {
             resolver.insert(MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                    put(MediaStore.MediaColumns.MIME_TYPE, "audio/flac")
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
                     put(MediaStore.MediaColumns.RELATIVE_PATH, DEFAULT)
                     put(MediaStore.MediaColumns.IS_PENDING, 1) // hidden until complete
                 })
@@ -40,7 +40,7 @@ object Output {
             check(dir.isDirectory || dir.mkdirs()) { "Tidak bisa membuat folder $DEFAULT" }
             var file = File(dir, name)
             var n = 1
-            while (file.exists()) file = File(dir, "${name.substringBeforeLast('.')} (${n++}).flac")
+            while (file.exists()) file = File(dir, "${name.substringBeforeLast('.')} (${n++}).${name.substringAfterLast('.')}")
             Uri.fromFile(file)
         }
         return uri ?: error("Tidak bisa membuat file")

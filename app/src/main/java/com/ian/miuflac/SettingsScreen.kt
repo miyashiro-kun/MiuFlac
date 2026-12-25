@@ -33,9 +33,6 @@ fun SettingsContent(
             Choice(it.label, null, settings.loudness == it, on) { onChange(settings.copy(loudness = it)) }
         }
 
-        Title("Kedalaman bit")
-        BitDepth.entries.forEach { Choice(it.label, null, settings.depth == it) { onChange(settings.copy(depth = it)) } }
-
         Title("Nama file")
         Naming.entries.forEach { Choice(it.label, null, settings.naming == it) { onChange(settings.copy(naming = it)) } }
 
@@ -49,7 +46,7 @@ fun SettingsContent(
         Title("Tag")
         Row(Modifier.fillMaxWidth().toggleable(settings.copyTags) { onChange(settings.copy(copyTags = it)) }
             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Salin tag dan cover art", Modifier.weight(1f))
+            Text("Salin tag dan cover art (hanya FLAC)", Modifier.weight(1f))
             Switch(checked = settings.copyTags, onCheckedChange = null)
         }
 

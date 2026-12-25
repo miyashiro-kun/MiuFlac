@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 
 val STAGES = listOf("Decode ke float 32-bit", "Atur gain", "Bersihkan sub-bass", "Perbaikan Mid/Side",
     "EQ subtraktif", "Pertegas transien", "Harmonik (4x oversampling)", "Normalisasi loudness",
-    "Limiter -1 dBTP", "Ekspor FLAC")
+    "Limiter -1 dBTP", "Ekspor")
 
 class Item(val uri: Uri, val name: String) {
     var status by mutableStateOf("Menunggu")
@@ -143,23 +143,41 @@ class Converter(app: Application) : AndroidViewModel(app) {
         failed = false
         return try {
             report(0, 0f)
-            val audio = Decoder.decode(getApplication(), item.uri) { report(0, it) }
+            val format = options.format
+            val source = Decoder.decode(getApplication(), item.uri) { report(0, it) }
+            val resampled = Encoder.resample(source, format.rate(source.rate))
+            val audio = if (format != OutFormat.AMR || resampled.ch.size == 1) resampled else Audio(resampled.rate,
+                arrayOf(FloatArray(resampled.ch[0].size) { (resampled.ch[0][it] + resampled.ch[1][it]) / 2 }))
             item.before = Analysis.of(audio)
-            Dsp.process(audio, options.preset.amount, options.loudness.lufs, options.loudness == Loudness.SOURCE) { s, f -> report(s, f) }
+            Dsp.process(audio, options.preset.amount, options.loudness.lufs, options.loudness == Loudness.SOURCE,
+                if (format.lossy) -1.5 else -1.0) { // lossy codecs overshoot, leave more room
+                 s, f -> report(s, f) }
             item.after = Analysis.of(audio)
             report(9, 0f)
             val tags = readTags(getApplication(), item.uri)
             val folder = tree?.takeIf { Output.usable(getApplication(), it) }
             if (tree != null && folder == null) folderMissing = true
-            target = Output.create(getApplication(), folder, options.naming.name(item.name.substringBeforeLast('.'), tags) + ".flac")
+            target = Output.create(getApplication(), folder, options.naming.name(item.name.substringBeforeLast('.'), tags) + "." + format.ext, format.mime)
             resolver.openOutputStream(target!!, "wt")!!.buffered().use { out ->
-                Flac.write(audio, out, tags.takeIf { options.copyTags }, options.depth.bits) { report(9, it) }
+                when {
+                    format == OutFormat.FLAC -> Flac.write(audio, out, tags.takeIf { options.copyTags }, options.depth.bits) { report(9, it) }
+                    format == OutFormat.WAV -> Encoder.wav(audio, out, options.depth.bits) { report(9, it) }
+                    format == OutFormat.AIFF -> Encoder.aiff(audio, out, options.depth.bits) { report(9, it) }
+                    format == OutFormat.MP3 -> Encoder.mp3(audio, out, options.bitrate.kbps) { report(9, it) }
+                    else -> {
+                        val temp = java.io.File.createTempFile("enc", null, getApplication<Application>().cacheDir)
+                        try {
+                            Encoder.lossy(audio, format, options.bitrate.kbps, temp) { report(9, it) }
+                            temp.inputStream().use { it.copyTo(out) }
+                        } finally { temp.delete() }
+                    }
+                }
             }
             Output.publish(getApplication(), target!!)
             report(STAGES.size, 1f)
             item.output = target
             History.add(getApplication(), Entry(System.currentTimeMillis(), item.name, item.uri, target!!,
-                options.preset.label, item.before!!, item.after!!))
+                "${options.preset.label}, ${format.label}", item.before!!, item.after!!))
             item.status = "Selesai"
             true
         } catch (e: Throwable) {

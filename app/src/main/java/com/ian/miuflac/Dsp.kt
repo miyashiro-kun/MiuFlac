@@ -45,7 +45,7 @@ object Dsp {
     private const val MAX_BOOST_DB = 12.0
 
     /** [progress] receives (stage index, 0..1 within that stage). Stages 1..8 of STAGES. */
-    fun process(audio: Audio, amount: Float, target: Double?, follow: Boolean, progress: (Int, Float) -> Unit) {
+    fun process(audio: Audio, amount: Float, target: Double?, follow: Boolean, ceiling: Double, progress: (Int, Float) -> Unit) {
         if (amount <= 0f) { // "Asli": conversion only, lower the gain only if it would clip
             var peak = 0f
             for (a in audio.ch) for (v in a) peak = max(peak, abs(v))
@@ -98,10 +98,10 @@ object Dsp {
         if (cut) ch.forEachIndexed { c, a -> excite(a, sr, amount) { progress(6, (c + it) / ch.size) } }
 
         progress(7, 0f) // loudness normalisation
-        if (goal != null) normalize(ch, sr, goal)
+        if (goal != null) normalize(ch, sr, goal, ceiling)
 
         progress(8, 0f)
-        limit(ch, sr) { progress(8, it) }
+        limit(ch, sr, ceiling) { progress(8, it) }
     }
 
     private fun energy(a: FloatArray, f: Double, sr: Int): Double {
@@ -170,11 +170,11 @@ object Dsp {
         return lufs(loud.filter { lufs(it) > gate }.average())
     }
 
-    private fun normalize(ch: Array<FloatArray>, sr: Int, target: Double) {
+    private fun normalize(ch: Array<FloatArray>, sr: Int, target: Double, ceiling: Double) {
         val now = loudness(ch, sr)
         if (now <= -70.0) return // silence
         // keep peaks at most 3 dB over the limiter ceiling, to preserve dynamics
-        val db = minOf(target - now, MAX_BOOST_DB, 2.0 - truePeakDb(ch))
+        val db = minOf(target - now, MAX_BOOST_DB, ceiling + 3 - truePeakDb(ch))
         val g = 10.0.pow(db / 20).toFloat()
         for (a in ch) for (i in a.indices) a[i] *= g
     }
@@ -298,9 +298,9 @@ object Dsp {
     }
 
     /** Offline look-ahead limiter with 4x oversampled peak detection, ceiling -1 dBTP. */
-    private fun limit(ch: Array<FloatArray>, sr: Int, progress: (Float) -> Unit) {
+    private fun limit(ch: Array<FloatArray>, sr: Int, ceiling: Double, progress: (Float) -> Unit) {
         // 0.05 dB margin: gain changes can move inter-sample peaks slightly
-        val ceil = 10f.pow(-1.05f / 20)
+        val ceil = 10f.pow((ceiling.toFloat() - 0.05f) / 20)
         val taps = peakTaps
         val n = ch[0].size
         val gain = FloatArray(n) { 1f }

@@ -18,6 +18,22 @@ enum class Loudness(val label: String, val lufs: Double?) {
     OFF("Mati", null),
 }
 
+enum class OutFormat(val label: String, val ext: String, val mime: String, val lossy: Boolean) {
+    FLAC("FLAC", "flac", "audio/flac", false),
+    WAV("WAV", "wav", "audio/x-wav", false),
+    M4A("M4A (AAC)", "m4a", "audio/mp4", true),
+    OPUS("Opus", "ogg", "audio/ogg", true),
+    MP3("MP3", "mp3", "audio/mpeg", true),
+    AAC("AAC", "aac", "audio/aac", true),
+    AIFF("AIFF", "aiff", "audio/x-aiff", false),
+    AMR("AMR-WB (suara)", "amr", "audio/amr-wb", true);
+
+    /** Sample rate the encoder accepts. */
+    fun rate(source: Int) = when { this == OPUS -> 48000; this == AMR -> 16000; lossy && source > 48000 -> 48000; else -> source }
+}
+
+enum class Bitrate(val kbps: Int) { K128(128), K192(192), K256(256), K320(320) }
+
 enum class BitDepth(val label: String, val bits: Int) { B16("16-bit", 16), B24("24-bit (bawaan)", 24) }
 
 enum class Naming(val label: String, val pattern: String) {
@@ -44,6 +60,8 @@ data class Settings(
     val copyTags: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val folder: Uri? = null,
+    val format: OutFormat = OutFormat.FLAC,
+    val bitrate: Bitrate = Bitrate.K256,
     val depth: BitDepth = BitDepth.B24,
     val naming: Naming = Naming.SOURCE,
 ) {
@@ -56,6 +74,8 @@ data class Settings(
             .putString("folder", folder?.toString())
             .putString("depth", depth.name)
             .putString("naming", naming.name)
+            .putString("format", format.name)
+            .putString("bitrate", bitrate.name)
             .apply()
     }
 
@@ -74,8 +94,10 @@ data class Settings(
                 p.getBoolean("copyTags", d.copyTags),
                 pick(p.getString("theme", null), d.theme),
                 p.getString("folder", null)?.let(Uri::parse),
-                pick(p.getString("depth", null), d.depth),
-                pick(p.getString("naming", null), d.naming),
+                format = pick(p.getString("format", null), d.format),
+                bitrate = pick(p.getString("bitrate", null), d.bitrate),
+                depth = pick(p.getString("depth", null), d.depth),
+                naming = pick(p.getString("naming", null), d.naming),
             )
         }
     }

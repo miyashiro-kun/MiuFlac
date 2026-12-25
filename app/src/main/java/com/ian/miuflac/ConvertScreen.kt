@@ -3,6 +3,8 @@ package com.ian.miuflac
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -105,6 +107,7 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                     }
                 }
             }
+            if (!vm.busy) item { FormatMenu(vm) }
             if (vm.queue.isNotEmpty()) item {
                 Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f))) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,7 +251,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
         title = { Text("Bersihkan semua riwayat?") },
-        text = { Text("Data perbandingan dihapus. File FLAC hasil konversi tetap ada.") },
+        text = { Text("Data perbandingan dihapus. File hasil konversi tetap ada.") },
         confirmButton = { TextButton({ Player.stop(); History.clear(ctx); ask = false }) { Text("Bersihkan") } },
         dismissButton = { TextButton({ ask = false }) { Text("Batal") } })
 }
@@ -272,5 +275,23 @@ private fun SeekBar() {
             drag?.let { Player.seek(it.toInt()); position = it.toInt() }; drag = null
         })
         Text("${time(value.toInt())} / ${time(duration)}", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+private fun FormatMenu(vm: Converter) {
+    val s = vm.settings
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Format output", style = MaterialTheme.typography.titleSmall)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutFormat.entries.filter { it != OutFormat.OPUS || android.os.Build.VERSION.SDK_INT >= 29 }.forEach {
+                Pill(it.label, s.format == it) { vm.update(s.copy(format = it)) }
+            }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (s.format == OutFormat.AMR) Text("Mono 16 kHz, hanya untuk rekaman suara")
+            else if (s.format.lossy) Bitrate.entries.forEach { Pill("${it.kbps} kbps", s.bitrate == it) { vm.update(s.copy(bitrate = it)) } }
+            else BitDepth.entries.forEach { Pill("${it.bits}-bit", s.depth == it) { vm.update(s.copy(depth = it)) } }
+        }
     }
 }
