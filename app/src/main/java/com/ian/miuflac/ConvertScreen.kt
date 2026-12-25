@@ -115,7 +115,7 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
         val first = if (vm.importing != null) 4 else 3
         LazyColumn(Modifier.fillMaxSize().overscan(), list, horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = Overscan, bottom = 24.dp + Overscan)) {
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = Overscan, bottom = 40.dp + Overscan)) {
             item {
                 Spacer(Modifier.height(top))
                 Orb(vm) { if (vm.busy) onStop() else if (vm.queue.isEmpty()) onAdd() else onStart() }
@@ -233,7 +233,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
     if (History.list.isEmpty()) Box(Modifier.fillMaxSize(), Alignment.Center) {
         Text("Hasil konversi akan tersimpan di sini")
     } else LazyColumn(Modifier.fillMaxSize().overscan(), list,
-        contentPadding = PaddingValues(20.dp, 8.dp + Overscan, 20.dp, 24.dp + Overscan),
+        contentPadding = PaddingValues(20.dp, 8.dp + Overscan, 20.dp, 40.dp + Overscan),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
