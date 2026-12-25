@@ -135,10 +135,11 @@ private fun Studio(vm: Converter, onStop: () -> Unit, onStart: () -> Unit, onAdd
                 }
             }
             if (vm.importing != null) item {
-                TextButton(vm::cancelDownloads) { Text("Batalkan unduhan") }
+                TextButton(vm::cancelDownloads) { Text("${vm.importing.orEmpty()}  •  Batalkan") }
             }
             if (vm.queue.isNotEmpty()) item {
-                Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f))) {
+                Card(Modifier.fillMaxWidth().animateContentSize(spring(0.8f, 300f)), shape = RoundedCornerShape(36.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.padding(start = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("${vm.queue.size} file", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
