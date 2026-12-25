@@ -32,19 +32,12 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
     var tab by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf<Long?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    var menu by remember { mutableStateOf(false) }
-    var link by rememberSaveable { mutableStateOf<String?>(null) } // null = dialog closed
+    var adding by rememberSaveable { mutableStateOf(false) }
     Column(modifier.fillMaxSize()) {
         Row(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Tabs(tab) { tab = it }
             Spacer(Modifier.weight(1f))
-            Box {
-                TextButton({ menu = true }, enabled = !vm.busy) { Text("+ Tambah") }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Pilih file") }, { menu = false; onAdd() })
-                    DropdownMenuItem({ Text("Tempel link") }, { menu = false; link = "" })
-                }
-            }
+            TextButton({ adding = true }, enabled = !vm.busy) { Text("+ Tambah") }
             IconButton(onSettings, enabled = !vm.busy) { Text("⚙", style = MaterialTheme.typography.titleLarge) }
         }
         AnimatedContent(tab, Modifier.weight(1f), label = "page", transitionSpec = {
@@ -62,16 +55,7 @@ fun ConvertScreen(vm: Converter, onAdd: () -> Unit, onSettings: () -> Unit, onSt
         view.keepScreenOn = vm.importing != null
         onDispose { view.keepScreenOn = false }
     }
-    link?.let { text ->
-        AlertDialog(
-            onDismissRequest = { link = null },
-            title = { Text("Tempel link") },
-            text = { OutlinedTextField(text, { link = it }, singleLine = true,
-                label = { Text("Link audio atau YouTube") }) },
-            confirmButton = { TextButton({ vm.importLink(text); link = null },
-                enabled = text.isNotBlank()) { Text("Unduh") } },
-            dismissButton = { TextButton({ link = null }) { Text("Batal") } })
-    }
+    if (adding) AddSheet(onFile = onAdd, onLink = vm::importLink, onClose = { adding = false })
     if (confirm && vm.busy) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Hentikan konversi?") },
