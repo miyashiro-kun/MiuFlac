@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -10,8 +13,8 @@ android {
         applicationId = "com.ian.miuflac"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 7
+        versionName = "1.6"
     }
     buildFeatures { compose = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
@@ -24,3 +27,17 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 }
+
+// downloads the LAME source once and checks it before unpacking
+val fetchLame by tasks.registering {
+    onlyIf { !file("src/main/cpp/lame-3.100").exists() }
+    doLast {
+        val part = file("build/lame.tar.gz").apply { parentFile.mkdirs() }
+        URI("https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz")
+            .toURL().openStream().use { i -> part.outputStream().use { i.copyTo(it) } }
+        val hash = MessageDigest.getInstance("SHA-256").digest(part.readBytes()).joinToString("") { "%02x".format(it) }
+        check(hash == "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e") { "LAME checksum mismatch: $hash" }
+        copy { from(tarTree(resources.gzip(part))); into("src/main/cpp") }
+    }
+}
+tasks.configureEach { if (name == "preBuild" || name.startsWith("configureCMake")) dependsOn(fetchLame) }
