@@ -238,6 +238,7 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
                         Spacer(Modifier.weight(1f))
                         TextButton({ Player.stop(); History.delete(ctx, e) }) { Text("Hapus") }
                     }
+                    if (Player.playing == e.source || Player.playing == e.output) SeekBar()
                     Comparison(e.before, e.after)
                   }
                 }
@@ -250,4 +251,26 @@ private fun Past(open: Long?, onOpen: (Long?) -> Unit) {
         text = { Text("Data perbandingan dihapus. File FLAC hasil konversi tetap ada.") },
         confirmButton = { TextButton({ Player.stop(); History.clear(ctx); ask = false }) { Text("Bersihkan") } },
         dismissButton = { TextButton({ ask = false }) { Text("Batal") } })
+}
+
+@Composable
+private fun SeekBar() {
+    var position by remember { mutableIntStateOf(0) }
+    var duration by remember { mutableIntStateOf(0) }
+    var drag by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            position = Player.position; duration = Player.duration
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    fun time(ms: Int) = android.text.format.DateUtils.formatElapsedTime(ms / 1000L)
+    val max = duration.coerceAtLeast(1).toFloat()
+    val value = (drag ?: position.toFloat()).coerceIn(0f, max)
+    Column {
+        Slider(value, { drag = it }, valueRange = 0f..max, onValueChangeFinished = {
+            drag?.let { Player.seek(it.toInt()); position = it.toInt() }; drag = null
+        })
+        Text("${time(value.toInt())} / ${time(duration)}", style = MaterialTheme.typography.labelSmall)
+    }
 }

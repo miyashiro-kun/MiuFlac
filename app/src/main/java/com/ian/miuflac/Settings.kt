@@ -11,20 +11,41 @@ enum class Preset(val label: String, val note: String, val amount: Float) {
 }
 
 enum class Loudness(val label: String, val lufs: Double?) {
+    SOURCE("Ikuti lagu asli (bawaan)", null),
     QUIET("-16 LUFS (lebih lembut)", -16.0),
-    NORMAL("-14 LUFS (bawaan)", -14.0),
+    NORMAL("-14 LUFS", -14.0),
     LOUD("-11 LUFS (lebih keras)", -11.0),
     OFF("Mati", null),
+}
+
+enum class BitDepth(val label: String, val bits: Int) { B16("16-bit", 16), B24("24-bit (bawaan)", 24) }
+
+enum class Naming(val label: String, val pattern: String) {
+    SOURCE("Nama asli", "{nama}"),
+    ARTIST_TITLE("Artis - Judul", "{artis} - {judul}"),
+    TRACK_TITLE("Nomor - Judul", "{nomor} - {judul}");
+
+    /** Falls back to the source name when a needed tag is missing. */
+    fun name(source: String, tags: Tags): String {
+        val t = tags.fields.toMap()
+        val values = mapOf("{nama}" to source, "{artis}" to t["ARTIST"], "{judul}" to t["TITLE"],
+            "{nomor}" to t["TRACKNUMBER"]?.substringBefore('/')?.padStart(2, '0'))
+        var out = pattern
+        for ((k, v) in values) if (k in out) out = out.replace(k, v ?: return source)
+        return out.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(120).ifEmpty { source }
+    }
 }
 
 enum class ThemeMode(val label: String) { SYSTEM("Ikut sistem"), LIGHT("Terang"), DARK("Gelap") }
 
 data class Settings(
     val preset: Preset = Preset.STANDARD,
-    val loudness: Loudness = Loudness.NORMAL,
+    val loudness: Loudness = Loudness.SOURCE,
     val copyTags: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val folder: Uri? = null,
+    val depth: BitDepth = BitDepth.B24,
+    val naming: Naming = Naming.SOURCE,
 ) {
     fun save(ctx: Context) {
         prefs(ctx).edit()
@@ -33,6 +54,8 @@ data class Settings(
             .putBoolean("copyTags", copyTags)
             .putString("theme", theme.name)
             .putString("folder", folder?.toString())
+            .putString("depth", depth.name)
+            .putString("naming", naming.name)
             .apply()
     }
 
@@ -51,6 +74,8 @@ data class Settings(
                 p.getBoolean("copyTags", d.copyTags),
                 pick(p.getString("theme", null), d.theme),
                 p.getString("folder", null)?.let(Uri::parse),
+                pick(p.getString("depth", null), d.depth),
+                pick(p.getString("naming", null), d.naming),
             )
         }
     }

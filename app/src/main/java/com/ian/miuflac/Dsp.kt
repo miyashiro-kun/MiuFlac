@@ -20,6 +20,10 @@ private class Biquad(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double,
             val k = if (high) 1 + c else 1 - c
             return Biquad(k / 2, if (high) -k else k, k / 2, 1 + al, -2 * c, 1 - al)
         }
+        fun all(f: Double, q: Double, sr: Int): Biquad {
+            val w = 2 * PI * f / sr; val c = cos(w); val al = sin(w) / (2 * q)
+            return Biquad(1 - al, -2 * c, 1 + al, 1 + al, -2 * c, 1 - al)
+        }
         fun peak(f: Double, q: Double, db: Double, sr: Int): Biquad {
             val w = 2 * PI * f / sr; val al = sin(w) / (2 * q); val g = 10.0.pow(db / 40)
             return Biquad(1 + al * g, -2 * cos(w), 1 - al * g, 1 + al / g, -2 * cos(w), 1 - al / g)
@@ -41,11 +45,22 @@ object Dsp {
     private const val MAX_BOOST_DB = 12.0
 
     /** [progress] receives (stage index, 0..1 within that stage). Stages 1..8 of STAGES. */
-    fun process(audio: Audio, amount: Float, target: Double?, progress: (Int, Float) -> Unit) {
-        if (amount <= 0f) return // "Asli": conversion only
+    fun process(audio: Audio, amount: Float, target: Double?, follow: Boolean, progress: (Int, Float) -> Unit) {
+        if (amount <= 0f) { // "Asli": conversion only, lower the gain only if it would clip
+            var peak = 0f
+            for (a in audio.ch) for (v in a) peak = max(peak, abs(v))
+            if (peak > 1f) for (a in audio.ch) for (i in a.indices) a[i] /= peak * 1.0001f
+            return
+        }
         val sr = audio.rate
         val ch = audio.ch
         val n = ch[0].size
+
+        // measured before any change, for "follow the source"
+        val goal = if (follow) loudness(ch, sr) else target
+        ch.forEach { declip(it) }
+        // exciter only when the top end is cut off, as in low bitrate MP3
+        val cut = sr >= 32000 && Analysis.spectrum(audio).let { it[39] < (it[35] + it[36]) / 2 - 30 }
 
         progress(1, 0f) // headroom: -2.75 dB
         val g = 10f.pow(-2.75f / 20)
@@ -58,27 +73,68 @@ object Dsp {
         if (ch.size == 2) {
             val (l, r) = ch
             for (i in 0 until n) { val m = (l[i] + r[i]) / 2; r[i] = (l[i] - r[i]) / 2; l[i] = m }
-            steep(r, true, 130.0, sr)
+            // Linkwitz-Riley on the side, matching all-pass on the mid: phases stay aligned
+            repeat(2) { Biquad.pass(true, 130.0, 0.7071, sr).run(r) }
+            Biquad.all(130.0, 0.7071, sr).run(l)
             progress(3, 0.5f)
-            Biquad.peak(4900.0, 0.7, 2.0 * amount, sr).run(r)
+            // widen only when the side is weak around 4.9 kHz
+            val wide = 10 * log10((energy(r, 4900.0, sr) + 1e-12) / (energy(l, 4900.0, sr) + 1e-12))
+            val need = ((-6 - wide) / 6).coerceIn(0.0, 1.0)
+            Biquad.peak(4900.0, 0.7, 2.0 * amount * need, sr).run(r)
             for (i in 0 until n) { val m = l[i]; val s = r[i]; l[i] = m + s; r[i] = m - s }
         }
 
         progress(4, 0f) // mud cut + dynamic 4 kHz dip
-        for (a in ch) Biquad.peak(300.0, 1.2, -2.0 * amount, sr).run(a)
+        // cut mud only when 300 Hz sticks out from its surroundings
+        fun level(f: Double) = 10 * log10(ch.sumOf { energy(it, f, sr) } + 1e-12)
+        val mud = ((level(300.0) - (level(100.0) + level(1500.0)) / 2 - 1) / 5).coerceIn(0.0, 1.0)
+        for (a in ch) Biquad.peak(300.0, 1.2, -2.0 * amount * mud, sr).run(a)
         dynamicDip(ch, sr, amount) { progress(4, it) }
 
         progress(5, 0f)
         transients(ch, sr, amount) { progress(5, it) }
 
         progress(6, 0f)
-        if (sr >= 32000) ch.forEachIndexed { c, a -> excite(a, sr, amount) { progress(6, (c + it) / ch.size) } }
+        if (cut) ch.forEachIndexed { c, a -> excite(a, sr, amount) { progress(6, (c + it) / ch.size) } }
 
         progress(7, 0f) // loudness normalisation
-        if (target != null) normalize(ch, sr, target)
+        if (goal != null) normalize(ch, sr, goal)
 
         progress(8, 0f)
         limit(ch, sr) { progress(8, it) }
+    }
+
+    private fun energy(a: FloatArray, f: Double, sr: Int): Double {
+        val band = Biquad.band(f, 1.0, sr)
+        var sum = 0.0
+        for (v in a) { val y = band.next(v.toDouble()); sum += y * y }
+        return sum
+    }
+
+    /** Rebuilds flattened peaks (runs of 3..64 samples at the maximum) with a cubic curve. */
+    private fun declip(a: FloatArray) {
+        var peak = 0f
+        for (v in a) peak = max(peak, abs(v))
+        if (peak < 0.9f) return
+        val edge = 0.985f * peak
+        var i = 2
+        while (i < a.size - 2) {
+            if (abs(a[i]) < edge) { i++; continue }
+            var e = i + 1
+            while (e < a.size - 2 && abs(a[e]) >= edge && a[e] * a[i] > 0) e++
+            if (e - i in 3..64) {
+                val len = (e - i + 1).toFloat()
+                val p0 = a[i - 1]; val p1 = a[e]
+                val m0 = (p0 - a[i - 2]) * len; val m1 = (a[e + 1] - p1) * len
+                for (j in i until e) {
+                    val t = (j - i + 1) / len; val t2 = t * t; val t3 = t2 * t
+                    val y = (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 +
+                        (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1
+                    if (y * a[j] > 0 && abs(y) > abs(a[j])) a[j] = y.coerceIn(-1.5f * peak, 1.5f * peak)
+                }
+            }
+            i = e
+        }
     }
 
     /** Integrated loudness per ITU-R BS.1770-4 (K-weighting + gating). */
@@ -117,7 +173,9 @@ object Dsp {
     private fun normalize(ch: Array<FloatArray>, sr: Int, target: Double) {
         val now = loudness(ch, sr)
         if (now <= -70.0) return // silence
-        val g = 10.0.pow((target - now).coerceAtMost(MAX_BOOST_DB) / 20).toFloat()
+        // keep peaks at most 3 dB over the limiter ceiling, to preserve dynamics
+        val db = minOf(target - now, MAX_BOOST_DB, 2.0 - truePeakDb(ch))
+        val g = 10.0.pow(db / 20).toFloat()
         for (a in ch) for (i in a.indices) a[i] *= g
     }
 
@@ -148,11 +206,12 @@ object Dsp {
 
     private fun transients(ch: Array<FloatArray>, sr: Int, amount: Float, progress: (Float) -> Unit) {
         val fa = coef(1.0, sr); val sa = coef(25.0, sr); val rel = coef(80.0, sr); val sm = coef(1.0, sr)
+        val detect = Array(ch.size) { Biquad.pass(true, 150.0, 0.707, sr) } // bass does not trigger
         var fast = 0.0; var slow = 0.0; var gain = 1.0
         for (i in ch[0].indices) {
             if (i and 0xFFFF == 0) progress(i.toFloat() / ch[0].size)
             var p = 0.0
-            for (a in ch) p = max(p, abs(a[i].toDouble()))
+            for (c in ch.indices) p = max(p, abs(detect[c].next(ch[c][i].toDouble())))
             fast = p + (if (p > fast) fa else rel) * (fast - p)
             slow = p + (if (p > slow) sa else rel) * (slow - p)
             val t = ((fast - slow) / (fast + 1e-9)).coerceIn(0.0, 1.0)

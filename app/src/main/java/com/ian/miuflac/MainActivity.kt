@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 
 val STAGES = listOf("Decode ke float 32-bit", "Atur gain", "Bersihkan sub-bass", "Perbaikan Mid/Side",
     "EQ subtraktif", "Pertegas transien", "Harmonik (4x oversampling)", "Normalisasi loudness",
-    "Limiter -1 dBTP", "Ekspor FLAC 24-bit")
+    "Limiter -1 dBTP", "Ekspor FLAC")
 
 class Item(val uri: Uri, val name: String) {
     var status by mutableStateOf("Menunggu")
@@ -108,7 +108,10 @@ class Converter(app: Application) : AndroidViewModel(app) {
             options.loudness == Loudness.OFF -> setOf(7)
             else -> emptySet()
         }
-        queue.forEach { it.status = "Menunggu"; it.before = null; it.after = null; it.output = null }
+        // resume: skip finished files, unless all are finished (user wants to redo them)
+        val redo = queue.all { it.status == "Selesai" }
+        queue.filter { redo || it.status != "Selesai" }
+            .forEach { it.status = "Menunggu"; it.before = null; it.after = null; it.output = null }
         Player.stop()
         getApplication<Application>().startForegroundService(
             Intent(getApplication(), ConvertService::class.java))
@@ -116,7 +119,9 @@ class Converter(app: Application) : AndroidViewModel(app) {
             var ok = 0
             for ((i, item) in queue.withIndex()) {
                 if (stopRequested) break
-                current = i + 1; item.status = "Dikerjakan"
+                current = i + 1
+                if (item.status == "Selesai") { ok++; continue }
+                item.status = "Dikerjakan"
                 if (convert(item, tree, options)) ok++
             }
             summary = (if (stopRequested) "Dihentikan. " else "") + "$ok dari ${queue.size} berhasil" +
@@ -140,22 +145,17 @@ class Converter(app: Application) : AndroidViewModel(app) {
             report(0, 0f)
             val audio = Decoder.decode(getApplication(), item.uri) { report(0, it) }
             item.before = Analysis.of(audio)
-            // the Asli preset skips all processing, restoration included
-            if (options.preset != Preset.ORIGINAL && audio.rate == Restore.RATE && Restore.enabled(getApplication())) {
-                item.status = "Restorasi AI"
-                Restore.process(getApplication(), audio) { report(0, it) }
-                item.status = "Dikerjakan"
-            }
-            Dsp.process(audio, options.preset.amount, options.loudness.lufs) { s, f -> report(s, f) }
+            Dsp.process(audio, options.preset.amount, options.loudness.lufs, options.loudness == Loudness.SOURCE) { s, f -> report(s, f) }
             item.after = Analysis.of(audio)
             report(9, 0f)
-            val tags = if (options.copyTags) readTags(getApplication(), item.uri) else null
+            val tags = readTags(getApplication(), item.uri)
             val folder = tree?.takeIf { Output.usable(getApplication(), it) }
             if (tree != null && folder == null) folderMissing = true
-            target = Output.create(getApplication(), folder, item.name.substringBeforeLast('.') + ".flac")
+            target = Output.create(getApplication(), folder, options.naming.name(item.name.substringBeforeLast('.'), tags) + ".flac")
             resolver.openOutputStream(target!!, "wt")!!.buffered().use { out ->
-                Flac.write(audio, out, tags) { report(9, it) }
+                Flac.write(audio, out, tags.takeIf { options.copyTags }, options.depth.bits) { report(9, it) }
             }
+            Output.publish(getApplication(), target!!)
             report(STAGES.size, 1f)
             item.output = target
             History.add(getApplication(), Entry(System.currentTimeMillis(), item.name, item.uri, target!!,
@@ -180,6 +180,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // free the space used by the model of older versions
+        java.io.File(filesDir, "apollo.onnx").delete()
         setContent {
             val vm = Converter.get(application)
             History.load(application)

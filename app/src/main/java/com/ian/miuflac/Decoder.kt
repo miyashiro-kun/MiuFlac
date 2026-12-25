@@ -21,6 +21,12 @@ object Decoder {
             } ?: error("No audio track")
             val format = extractor.getTrackFormat(track)
             val mime = format.getString(MediaFormat.KEY_MIME)!!
+            // rough peak use: 8 bytes per sample while decoding and processing
+            if (format.containsKey(MediaFormat.KEY_DURATION)) {
+                val need = format.getLong(MediaFormat.KEY_DURATION) / 1_000_000 *
+                    format.getInteger(MediaFormat.KEY_SAMPLE_RATE) * format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) * 8
+                require(need < Runtime.getRuntime().maxMemory()) { "Lagu terlalu panjang untuk memori HP ini" }
+            }
             if (mime == "audio/mpeg") {
                 progress(-1f)
                 val info = IntArray(2)
@@ -76,15 +82,30 @@ object Decoder {
         return split(chunks, out.getInteger(MediaFormat.KEY_SAMPLE_RATE), out.getInteger(MediaFormat.KEY_CHANNEL_COUNT))
     }
 
-    /** Deinterleave; keeps at most the first two channels. */
+    /** Deinterleave; more than two channels are downmixed (LFE dropped), Android channel order. */
     private fun split(chunks: List<FloatArray>, rate: Int, channels: Int): Audio {
         val frames = chunks.sumOf { it.size } / channels
         require(frames > 0) { "Empty audio" }
-        val ch = Array(minOf(channels, 2)) { FloatArray(frames) }
+        val out = minOf(channels, 2)
+        val c = 0.707f
+        val l = Array(2) { FloatArray(channels) }
+        fun set(i: Int, left: Float, right: Float) { l[0][i] = left; l[1][i] = right }
+        set(0, 1f, 0f)
+        if (channels > 1) set(1, 0f, 1f)
+        when (channels) {
+            3 -> set(2, c, c)
+            4 -> { set(2, c, 0f); set(3, 0f, c) }
+            5 -> { set(2, c, c); set(3, c, 0f); set(4, 0f, c) }
+            6 -> { set(2, c, c); set(4, c, 0f); set(5, 0f, c) }
+            7 -> { set(2, c, c); set(4, .5f, .5f); set(5, c, 0f); set(6, 0f, c) }
+            8 -> { set(2, c, c); set(4, c, 0f); set(5, 0f, c); set(6, c, 0f); set(7, 0f, c) }
+        }
+        val ch = Array(out) { FloatArray(frames) }
         var n = 0
-        for (c in chunks) for (v in c) {
+        for (chunk in chunks) for (v in chunk) {
             val k = n % channels
-            if (k < ch.size && n / channels < frames) ch[k][n / channels] = v
+            val f = n / channels
+            if (f < frames) for (o in 0 until out) ch[o][f] += v * l[o][k]
             n++
         }
         return Audio(rate, ch)

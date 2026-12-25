@@ -32,6 +32,7 @@ object Output {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                     put(MediaStore.MediaColumns.MIME_TYPE, "audio/flac")
                     put(MediaStore.MediaColumns.RELATIVE_PATH, DEFAULT)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1) // hidden until complete
                 })
         } else {
             @Suppress("DEPRECATION")
@@ -43,6 +44,12 @@ object Output {
             Uri.fromFile(file)
         }
         return uri ?: error("Tidak bisa membuat file")
+    }
+
+    fun publish(ctx: Context, uri: Uri) {
+        if (Build.VERSION.SDK_INT >= 29 && uri.authority == MediaStore.AUTHORITY)
+            ctx.contentResolver.update(uri,
+                ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
     }
 
     fun delete(ctx: Context, uri: Uri) {

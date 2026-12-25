@@ -27,7 +27,7 @@ object Analysis {
     }
 
     /** Average power spectrum of up to 200 windows spread over the track (mean of channel powers). */
-    private fun spectrum(audio: Audio): FloatArray {
+    fun spectrum(audio: Audio): FloatArray {
         val n = audio.ch[0].size
         val power = DoubleArray(N / 2)
         val windows = (n / N).coerceIn(1, 200)

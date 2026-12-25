@@ -1,6 +1,5 @@
 package com.ian.miuflac
 
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -34,7 +33,11 @@ fun SettingsContent(
             Choice(it.label, null, settings.loudness == it, on) { onChange(settings.copy(loudness = it)) }
         }
 
-        RestoreOption()
+        Title("Kedalaman bit")
+        BitDepth.entries.forEach { Choice(it.label, null, settings.depth == it) { onChange(settings.copy(depth = it)) } }
+
+        Title("Nama file")
+        Naming.entries.forEach { Choice(it.label, null, settings.naming == it) { onChange(settings.copy(naming = it)) } }
 
         Title("Folder tujuan")
         Text(folderName ?: "${Output.DEFAULT} (bawaan)")
@@ -54,23 +57,6 @@ fun SettingsContent(
         ThemeMode.entries.forEach {
             Choice(it.label, null, settings.theme == it) { onChange(settings.copy(theme = it)) }
         }
-    }
-}
-
-@Composable
-private fun RestoreOption() {
-    val ctx = LocalContext.current
-    val bundled = remember { Restore.bundled(ctx) }
-    var on by remember { mutableStateOf(Restore.enabled(ctx)) }
-    Title("Restorasi AI (eksperimen)")
-    Row(Modifier.fillMaxWidth().toggleable(on, enabled = bundled) { on = it; Restore.setEnabled(ctx, it) }
-        .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Pulihkan detail MP3")
-            Text(if (bundled) "Model Apollo (CC BY-SA 4.0). Jauh lebih lama, hanya audio 44,1 kHz."
-                else "Model tidak ada di APK ini", style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = on, onCheckedChange = null, enabled = bundled)
     }
 }
 
