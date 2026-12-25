@@ -35,6 +35,7 @@ internal val Overscan = 220.dp
 
 private val Peek = 10.dp      // visible sliver of each card in a pile
 private const val LAYERS = 2  // cards showing behind the front one
+private val BottomGap = 12.dp // space under the bottom pile
 private val Collapsed = 96.dp // taller cards scroll this much before they pin
 
 /** Makes a list taller than its slot by [Overscan] on both ends. Pair it with the same content padding. */
@@ -64,7 +65,7 @@ private fun Density.place(state: LazyListState, key: Any, first: Int, gap: Dp): 
         val target = pad - tall - min(depth, LAYERS.toFloat()) * Peek.toPx()
         return Place(target - y, depth, true, me.index)
     }
-    val line = height - pad + tall
+    val line = height - pad - BottomGap.toPx() + tall
     val below = y + me.size - line
     if (below > 0) {
         val depth = below / step
