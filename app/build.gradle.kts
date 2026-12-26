@@ -13,10 +13,12 @@ android {
         applicationId = "com.ian.miuflac"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.10"
+        // set by the GitHub workflows; the fallback is for local builds
+        versionCode = System.getenv("VERSION_CODE")?.toInt() ?: 11
+        versionName = System.getenv("VERSION_NAME") ?: "1.10"
+        buildConfigField("String", "REPO", "\"${System.getenv("GITHUB_REPOSITORY") ?: ""}\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt") } }
     compileOptions { isCoreLibraryDesugaringEnabled = true; sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
