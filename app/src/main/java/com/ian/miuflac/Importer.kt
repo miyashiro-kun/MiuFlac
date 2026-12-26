@@ -14,6 +14,7 @@ import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
 import org.schabi.newpipe.extractor.stream.StreamInfo
@@ -78,14 +79,19 @@ object Importer {
         }
     }
 
-    fun fromLink(ctx: Context, url: String, progress: (Float) -> Unit): File =
-        if (!isYouTube(url)) direct(ctx, url, progress)
-        else try {
-            youtube(ctx, url, progress)
-        } catch (e: IllegalStateException) {
-            if (e.message?.contains("HTTP 403") != true) throw e
-            youtube(ctx, url, progress) // the stream address may be refused once; ask for a new one
+    fun fromLink(ctx: Context, url: String, progress: (Float) -> Unit): File {
+        if (!isYouTube(url)) return direct(ctx, url, progress)
+        var attempt = 0
+        while (true) {
+            try {
+                return youtube(ctx, url, progress)
+            } catch (e: IllegalStateException) {
+                // the stream address is sometimes refused; wait a bit and ask for a new one
+                if (e.message?.contains("HTTP 403") != true || ++attempt >= 4) throw e
+                Thread.sleep(1500L * attempt)
+            }
         }
+    }
 
     fun fromUri(ctx: Context, uri: Uri, progress: (Float) -> Unit): File {
         // only content:, so another app cannot point us at our own private files
@@ -132,13 +138,13 @@ object Importer {
         return n
     }
 
-    private fun open(url: String, range: String? = null): HttpURLConnection {
+    private fun open(url: String, range: String? = null, agent: String = AGENT): HttpURLConnection {
         var next = URL(url)
         repeat(6) {
             val c = next.openConnection() as HttpURLConnection
             c.connectTimeout = 20_000
             c.readTimeout = 30_000
-            c.setRequestProperty("User-Agent", AGENT)
+            c.setRequestProperty("User-Agent", agent)
             if (range != null) c.setRequestProperty("Range", range)
             val code = c.responseCode
             if (code !in listOf(301, 302, 303, 307, 308)) {
@@ -182,12 +188,18 @@ object Importer {
         val best = original.ifEmpty { streams }.maxByOrNull { it.averageBitrate }
             ?: error("Audio tidak tersedia (siaran langsung atau dibatasi)")
         val ext = best.format?.suffix ?: "m4a"
+        // the stream server may refuse a client other than the one the address was made for
+        val agent = when {
+            YoutubeParsingHelper.isAndroidStreamingUrl(best.content) -> YoutubeParsingHelper.getAndroidUserAgent(null)
+            YoutubeParsingHelper.isIosStreamingUrl(best.content) -> YoutubeParsingHelper.getIosUserAgent(null)
+            else -> AGENT
+        }
         return save(ctx, "${info.name.replace('.', ' ').take(60)}.$ext") { file ->
             // YouTube slows down one big request, so fetch in 1 MB pieces
             var done = 0L
             var total = -1L
             do {
-                val c = open(best.content, "bytes=$done-${done + 1024 * 1024 - 1}")
+                val c = open(best.content, "bytes=$done-${done + 1024 * 1024 - 1}", agent)
                 try {
                     val partial = c.responseCode == 206
                     require(partial || done == 0L) { "Server menolak unduhan bertahap" }

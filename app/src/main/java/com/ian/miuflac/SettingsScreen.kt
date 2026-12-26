@@ -108,6 +108,8 @@ fun SettingsContent(
                 onChange(settings.copy(theme = ThemeMode.entries[it]))
             }
         }
+
+        Section("Update aplikasi") { UpdateContent() }
     }
 }
 
