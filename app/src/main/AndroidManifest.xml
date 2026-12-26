@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <application android:label="MiuFlac" android:largeHeap="true"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -22,6 +23,7 @@
                 <data android:mimeType="audio/*" />
             </intent-filter>
         </activity>
+        <receiver android:name=".InstallReceiver" android:exported="false" />
         <service android:name=".ConvertService" android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
     </application>
